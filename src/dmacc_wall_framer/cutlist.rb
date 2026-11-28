@@ -74,6 +74,13 @@ module DMACC
         (p['tee_need'] || []).each do |t|
           add.call("tee:#{t['id']}", STUDS, "Backing where #{t['id']} tees in", 'backing', ["TEE:#{t['id']}"])
         end
+        if Framing.sheathable?(p)
+          sec = 'Sheathing (after the wall is framed)'
+          add.call('sheath:orient', sec, 'Sheets run', 'pick', [], 'opts' => Framing::SHEATH_ORIENT)
+          add.call('sheath:sheet', sec, 'Sheet size', 'pick', [], 'opts' => Framing::SHEETS.keys.to_h { |k| [k, "#{k} OSB (7/16\")"] })
+          vert = Framing.sheath_val(p, 'orient') != 'h'
+          add.call('sheath:first', sec, vert ? 'First sheet width from the hook end' : 'First sheet length from the hook end (bottom row)', 'len', [])
+        end
         rows
       end
 
@@ -121,6 +128,15 @@ module DMACC
           return { 'state' => 'placed', 'note' => 'From the plans.' } if key == 'rake:hook'
           longer = rake_longer?(p)
           return { 'state' => 'placed', 'note' => "That's #{Framing.rake_pitch(p)} in 12 - studs get #{longer ? 'longer' : 'shorter'} away from the hook end." }
+        end
+        if key.start_with?('sheath:')
+          return { 'state' => 'todo', 'note' => key == 'sheath:first' ? 'Rip it so the first seam lands on the center of a stud. Corners where this wall butts get wrapped.' : '' } if v['v'].to_s.empty?
+          return { 'state' => 'waiting', 'note' => 'Goes on once the wall is framed.' } unless Builder.stage(p) == 'framed'
+          return { 'state' => 'placed', 'note' => 'Saved.' } unless key == 'sheath:first'
+          ss = Framing.sheath_sheets(p)
+          return { 'state' => 'waiting', 'note' => 'Pick how the sheets run and the sheet size too.' } if ss.empty?
+          rip = ss.count { |x| x['ripped'] }
+          return { 'state' => 'placed', 'note' => "#{ss.size} sheets on (#{ss.size - rip} full, #{rip} cut)." }
         end
         if key == 'rake:diff'
           return { 'state' => 'todo', 'note' => "How much each stud on layout gets #{rake_longer?(p) ? 'longer' : 'shorter'}, stud to stud." } if v['v'].to_s.empty?
@@ -190,7 +206,8 @@ module DMACC
       # Every row the student has to fill has a value (rows with nothing to place don't count).
       def all_filled?(rows)
         rows.all? do |r|
-          !r['value'].to_s.empty? || r['state'] == 'none' || (r['slots'].empty? && %w[len lens].include?(r['input']) && r['key'] != 'rake:diff')
+          r['key'].start_with?('sheath:') || # sheathing comes after the wall is built
+            !r['value'].to_s.empty? || r['state'] == 'none' || (r['slots'].empty? && %w[len lens].include?(r['input']) && r['key'] != 'rake:diff')
         end
       end
 
@@ -224,12 +241,18 @@ module DMACC
           when 'len'
             l = Framing.parse_len(text)
             return "Couldn't read \"#{text}\". Try 92 5/8 or 7' 8-5/8\"." unless l && l > 0
+            if key == 'sheath:first'
+              most = Framing.sheath_val(p, 'orient') == 'h' ? (Framing::SHEETS[Framing.sheath_val(p, 'sheet')] || 96.0) : 48.0
+              return "A sheet is only #{Framing.fmt_len(most)} #{most > 48 ? 'long' : 'wide'} - the first one can't be #{Framing.fmt_len(l)}." if l > most + 1e-6
+            end
           when 'oc'
             return 'Pick 12, 16, 19.2 or 24.' unless OCS.include?(text)
           when 'corner'
             return 'Pick a corner.' unless CORNERS.key?(text)
           when 'backing'
             return 'Pick the backing.' unless BACKING.key?(text)
+          when 'pick'
+            return 'Pick one.' unless (r['opts'] || {}).key?(text)
           when 'angle'
             a = Float(text.delete('°').strip, exception: false)
             return "Type the angle in degrees, like 18.4." unless a && a >= 0 && a < 60
@@ -301,10 +324,14 @@ module DMACC
           [pcs.map { |l| Framing.fmt_len(l) }.join(', '), first.expected['size']]
         when 'angle'
           [Framing.rake_angle(p).to_s]
+        when 'pick'
+          a = Framing.sheath_answer(p, Builder.work_slots(p))
+          [r['key'] == 'sheath:orient' ? a['orient'] : a['sheet']]
         when 'rakeh' then nil
         else
           return [Framing.fmt_len(rake_first(p)), p['stud']] if r['key'] == 'rake:first'
           return [Framing.fmt_len(rake_diff(p))] if r['key'] == 'rake:diff'
+          return [Framing.fmt_len(Framing.sheath_answer(p, Builder.work_slots(p))['first'])] if r['key'] == 'sheath:first'
           first ||= slots.find { |s| s.phase == 'commons' && s.kind == :vertical } if r['key'] == 'common'
           return nil unless first
           [Framing.fmt_len(first.expected['length']), first.expected['size']]
@@ -312,10 +339,20 @@ module DMACC
       end
 
       # Fill every empty (or wrong) row with the right answer, as many passes as it takes.
+      # Instructor shortcut: the sheathing rows with the plans' answer.
+      def fill_sheathing(group)
+        p = Builder.params_of(group)
+        return unless Framing.sheathable?(p)
+        a = Framing.sheath_answer(p, Builder.work_slots(p))
+        set(group, 'sheath:orient', a['orient'])
+        set(group, 'sheath:sheet', a['sheet'])
+        set(group, 'sheath:first', Framing.fmt_len(a['first']))
+      end
+
       def fill(group)
         8.times do
           p = Builder.params_of(group)
-          todo = rows(p).reject { |r| %w[placed none].include?(r['state']) && !r['value'].empty? }
+          todo = rows(p).reject { |r| (%w[placed none].include?(r['state']) && !r['value'].empty?) || r['key'].start_with?('sheath:') }
                         .select { |r| r['value'].empty? || r['state'] == 'error' }
           moved = false
           todo.each do |r|

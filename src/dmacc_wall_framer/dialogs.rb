@@ -331,7 +331,7 @@ module DMACC
           laps = lap_problems(level)
           @level_walls = bad.map do |r|
             first = r['issues'].map { |i| i.is_a?(Hash) ? i : i.to_h }.find { |i| !i['message'].to_s.start_with?('Not filled') } || r['issues'].first
-            { 'id' => r['wall_id'], 'text' => first ? "#{first['label']}: #{first['message']}" : r['summary'] }
+            { 'id' => r['wall_id'], 'text' => (first ? "#{first['label']}: #{first['message']}" : r['summary']).sub(/\.\z/, '') }
           end
           if bad.empty? && laps.empty?
             "#{level} passed inspection - every wall."
@@ -721,6 +721,82 @@ module DMACC
         end
 
         # ---------------- project setup ----------------
+
+        # ---------------- roof ----------------
+
+        def open_roof
+          return UI.messagebox('Place and frame the walls first - the roof sits on the top floor\'s exterior walls.') if Roof.ext_walls.empty?
+          if @roof&.visible?
+            send_roof
+            @roof.bring_to_front
+            return
+          end
+          @roof = make('Wall Framer - Roof', 'roof.html', 900, 700, 'roof')
+          d = @roof
+          d.add_action_callback('ready') { |_c, _a| send_roof }
+          d.add_action_callback('close') { |_c, _a| d.close }
+          d.add_action_callback('save_roof') { |_c, a| save_roof(JSON.parse(a)) }
+          d.add_action_callback('save_roof_sheath') { |_c, a| save_roof_sheath(JSON.parse(a)) }
+          d.show
+        end
+
+        def send_roof(errors: [], status: nil)
+          return unless @roof
+          r = Roof.data || {}
+          fp = Roof.footprint
+          facts = nil
+          if (pls = Roof.planes).any?
+            pl = pls.first
+            facts = "#{pls.size == 2 ? 'Two slopes' : 'One slope'}, #{Framing.fmt_len(pl['len'])} from the eave edge to the #{r['type'] == 'shed' ? 'high edge' : 'ridge'} " \
+                    "along the slope, #{pl['trusses'].size} trusses."
+          end
+          state = { 'roof' => r.merge(%w[pitch heel eave rake first ridge_rip].to_h do |k|
+            v = r[k]
+            ["#{k}_text", v.nil? ? '' : (k == 'pitch' ? (v.to_f == v.to_f.round ? v.to_f.round.to_s : v.to_s) : len_text(v))]
+          end),
+                    'footprint' => fp && "House: #{Framing.fmt_len(fp[2] - fp[0])} x #{Framing.fmt_len(fp[3] - fp[1])} (framing)",
+                    'facts' => facts, 'errors' => errors, 'status' => status,
+                    'check' => Roof.sheath_ready? ? Roof.check : nil }
+          js(@roof, 'load', state)
+        end
+
+        def save_roof(data)
+          errs = []
+          pitch = Float(data['pitch'].to_s.sub(%r{/\s*12\z}, '').strip, exception: false)
+          errs << 'Pitch: type the rise in 12, like 5 for a 5/12 roof.' unless pitch && pitch.positive? && pitch <= 24
+          vals = %w[heel eave rake].to_h do |k|
+            v = Framing.parse_len(data[k].to_s)
+            errs << "#{k.capitalize}: couldn't read \"#{data[k]}\"." if v.nil?
+            [k, v]
+          end
+          return send_roof(errors: errs) unless errs.empty?
+          operation('Roof') do
+            Project.update do |d|
+              r = (d['roof'] || {}).merge('type' => data['type'] == 'shed' ? 'shed' : 'gable', 'ridge' => data['ridge'] == 'short' ? 'short' : 'long',
+                                          'pitch' => pitch, 'truss_oc' => data['truss_oc'].to_f.positive? ? data['truss_oc'].to_f : 24.0).merge(vals)
+              d['roof'] = r
+            end
+            Roof.redraw
+          end
+          send_roof(status: 'Roof set. Now the sheathing.')
+        end
+
+        def save_roof_sheath(data)
+          return send_roof(errors: ['Set the roof first.']) unless Roof.ready?
+          errs = []
+          first = Framing.parse_len(data['first'].to_s)
+          rip = Framing.parse_len(data['ridge_rip'].to_s)
+          errs << "First sheet: couldn't read \"#{data['first']}\"." unless first&.positive?
+          errs << "A sheet is only 8' long - the first one can't be #{data['first']}." if first && first > Roof::SHEET_L + 1e-6
+          errs << "Ridge row: couldn't read \"#{data['ridge_rip']}\"." unless rip&.positive?
+          errs << "A sheet is only 4' wide - the ridge row can't be #{data['ridge_rip']}." if rip && rip > Roof::SHEET_W + 1e-6
+          return send_roof(errors: errs) unless errs.empty?
+          operation('Roof Sheathing') do
+            Project.update { |d| d['roof'] = d['roof'].merge('first' => first, 'ridge_rip' => rip) }
+            Roof.redraw
+          end
+          send_roof(status: Roof.check.empty? ? 'Roof sheathed.' : 'Sheathed - see what to fix below.')
+        end
 
         # ---------------- wall legend (students fill it in from the plans) ----------------
 

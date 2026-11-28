@@ -73,6 +73,18 @@ module DMACC
         Sketchup.status_text = 'Wall legend cleared - students fill it in first (Wall Legend button). Export your answer key from a filled-in copy.'
       end
 
+      # Sheathing on every exterior wall of this floor that's framed (right answers).
+      def sheath_floor
+        return unless ok?
+        g = group_or_say or return
+        lv = Builder.params_of(g)['level']
+        ws = Builder.all_walls.select { |w| (q = Builder.params_of(w))['level'] == lv && Framing.sheathable?(q) && Builder.stage(q) == 'framed' }
+        return UI.messagebox('Frame the walls first - sheathing goes on framed exterior walls.') if ws.empty?
+        Dialogs.operation("Instructor: Sheath #{lv}") { ws.each { |w| CutList.fill_sheathing(w) } }
+        Sketchup.status_text = "Sheathing on #{ws.size} exterior wall#{ws.size == 1 ? '' : 's'} of #{lv}."
+        done(g)
+      end
+
       # Everything framed on this wall comes out; its openings stay entered.
       def reset_wall
         return unless ok?

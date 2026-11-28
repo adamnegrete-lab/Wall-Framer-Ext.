@@ -247,6 +247,32 @@ module DMACC
           end
         end
 
+        # Sheathing (once the student starts it): seams on studs, bottom plate covered
+        if Framing.sheath_started?(wall)
+          if Framing.sheath_ready?(wall)
+            sheets = Framing.sheath_sheets(wall)
+            bad = Framing.sheath_bad_seams(wall, sheets, slots)
+            unless bad.empty?
+              sheets.each_with_index { |sh, i| flag_ids << "SHEATH:#{i}" if bad.any? { |x| (sh['x0'] - x).abs < 1e-3 || (sh['x1'] - x).abs < 1e-3 } }
+              where = bad.first(3).map { |x| Framing.fmt_len(Framing.layout_dist(wall, x)) }.join(', ')
+              issues << Issue.new('SHEATH:seams', 'Sheathing', ['sheathing'],
+                                  "#{bad.size} sheathing seam#{bad.size == 1 ? '' : 's'} not on a stud (at #{where} from the hook end).",
+                                  'Every sheet edge lands on a stud (or a king and jack) with at least 3/8\" under each sheet so both get nailed. ' \
+                                  'Rip the first sheet so its edge lands on a stud (a corner this wall butts into adds to it), then full sheets land on layout - ' \
+                                  'check where the seams fall at the doors and windows.', nil)
+            end
+            low = sheets.map { |sh| sh['z0'] }.min
+            if low > 1.0 / 16
+              issues << Issue.new('SHEATH:short', 'Sheathing', ['sheathing'],
+                                  "The sheathing stops #{Framing.fmt_len(low)} above the bottom of the bottom plate.",
+                                  'Sheathing runs from the top of the top plates down past the bottom plate. A taller wall needs a longer sheet (9\' or 10\' sheets lap down over the rim).', nil)
+            end
+          else
+            issues << Issue.new('SHEATH:todo', 'Sheathing', ['sheathing'], 'Sheathing started but not finished.',
+                                'Fill in how the sheets run, the sheet size and the first sheet in the Frame Wall form.', nil)
+          end
+        end
+
         id = wall['id'] || 'Wall'
         total = slots.size + extra
         # problems with the wall as a whole (legend, splices, rake math), not one piece

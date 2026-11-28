@@ -121,6 +121,137 @@ module DMACC
         w['height'].to_f - T * (1 + w['top_plates'].to_i)
       end
 
+      # ---------------- wall sheathing ----------------
+      SHEATH_T = 0.4375 # 7/16" OSB
+      SHEETS = { '4x8' => 96.0, '4x9' => 108.0, '4x10' => 120.0 }.freeze
+      SHEATH_ORIENT = { 'v' => 'Vertical (long edge up)', 'h' => 'Horizontal (long edge across)' }.freeze
+
+      def sheath_val(w, key)
+        ((w['cutlist'] || {})["sheath:#{key}"] || {})['v'].to_s
+      end
+
+      def sheathable?(w)
+        w['function'].to_s == 'Exterior' && !rake?(w)
+      end
+
+      def sheath_started?(w)
+        sheathable?(w) && %w[orient sheet first].any? { |k| !sheath_val(w, k).empty? }
+      end
+
+      def sheath_ready?(w)
+        sheathable?(w) && SHEATH_ORIENT.key?(sheath_val(w, 'orient')) && SHEETS.key?(sheath_val(w, 'sheet')) &&
+          (parse_len(sheath_val(w, 'first')) || 0).positive?
+      end
+
+      # where the sheathing runs along the wall: corners wrapped where this wall butts
+      def sheath_span(w)
+        e = w['sheath_ext'] || {}
+        [-e['start'].to_f, w['length'].to_f + e['end'].to_f]
+      end
+
+      # pieces along the wall from the hook end: [[a, b], ...] in wall x
+      def sheath_runs(w, first, full)
+        xs, xe = sheath_span(w)
+        out = []
+        if from_end?(w)
+          b = xe
+          wd = first
+          while b > xs + 1e-6
+            a = [b - wd, xs].max
+            out << [a, b]
+            b = a
+            wd = full
+          end
+          out.reverse
+        else
+          a = xs
+          wd = first
+          while a < xe - 1e-6
+            b = [a + wd, xe].min
+            out << [a, b]
+            a = b
+            wd = full
+          end
+          out
+        end
+      end
+
+      # Every sheet: { 'x0','x1','z0','z1','row','ripped' }. Tops flush with the top of the top
+      # plates; vertical sheets hang down past the bottom plate (lapping the rim) if they're long
+      # enough. Horizontal sheets go in 4' rows from the bottom plate up, joints staggered.
+      def sheath_sheets(w)
+        return [] unless sheath_ready?(w)
+        h = w['height'].to_f
+        len_sheet = SHEETS[sheath_val(w, 'sheet')]
+        first = parse_len(sheath_val(w, 'first'))
+        if sheath_val(w, 'orient') == 'v'
+          sheath_runs(w, first, 48.0).map do |a, b|
+            { 'x0' => a, 'x1' => b, 'z0' => h - len_sheet, 'z1' => h, 'row' => 0, 'ripped' => (b - a) < 48.0 - 1e-3 }
+          end
+        else
+          out = []
+          z = 0.0
+          row = 0
+          while z < h - 1e-6
+            top = [z + 48.0, h].min
+            f = if row.even? then first
+                elsif first + 48.0 <= len_sheet then first + 48.0
+                else first - 48.0
+                end
+            f = len_sheet if f <= 0
+            sheath_runs(w, f, len_sheet).each do |a, b|
+              out << { 'x0' => a, 'x1' => b, 'z0' => z, 'z1' => top, 'row' => row,
+                       'ripped' => (b - a) < len_sheet - 1e-3 || (top - z) < 48.0 - 1e-3 }
+            end
+            z = top
+            row += 1
+          end
+          out
+        end
+      end
+
+      # vertical seams between sheets (within a row): [x, ...]
+      def sheath_seams(sheets)
+        sheets.group_by { |s| s['row'] }.flat_map do |_r, ss|
+          ss.sort_by { |s| s['x0'] }[0..-2].map { |s| s['x1'] }
+        end
+      end
+
+      # Solid wood a sheet edge can land on: runs of vertical pieces side by side (a king and its
+      # jack, a doubled stud) merged into [a, b] spans along the wall.
+      def sheath_wood(slots)
+        spans = slots.select { |s| s.kind == :vertical }.map { |s| [s.x, s.x + T] }.sort
+        spans.each_with_object([]) do |(a, b), out|
+          if out.any? && a <= out.last[1] + 1e-3 then out.last[1] = [out.last[1], b].max
+          else out << [a, b]
+          end
+        end
+      end
+
+      # seams with less than 3/8" of wood under each sheet edge
+      def sheath_bad_seams(w, sheets, slots)
+        wood = sheath_wood(slots)
+        len = w['length'].to_f
+        sheath_seams(sheets).select do |x|
+          x > T && x < len - T && wood.none? { |a, b| a <= x - 0.375 + 1e-6 && x + 0.375 <= b + 1e-6 }
+        end
+      end
+
+      # The plans' answer: the widest first sheet (from the hook end) that puts every seam on wood.
+      def sheath_answer(w, slots = nil)
+        slots ||= work_slots(w)
+        xs, xe = sheath_span(w)
+        sheet = SHEETS.find { |_n, l| l >= w['height'].to_f }&.first || '4x10'
+        centers = slots.select { |s| s.kind == :vertical }.map { |s| s.x + T / 2.0 }
+        cands = centers.map { |c| from_end?(w) ? xe - c : c - xs }.select { |f| f > 4 && f <= 48.0 + 1e-6 }.uniq.sort.reverse
+        best = cands.find do |f|
+          test = w.merge('cutlist' => (w['cutlist'] || {}).merge('sheath:orient' => { 'v' => 'v' }, 'sheath:sheet' => { 'v' => sheet },
+                                                                     'sheath:first' => { 'v' => fmt_len(f) }))
+          sheath_bad_seams(test, sheath_sheets(test), slots).empty?
+        end
+        { 'orient' => 'v', 'sheet' => sheet, 'first' => best || cands.first || 48.0 }
+      end
+
       # ---------------- rake walls (sloped top plate) ----------------
       # w['rake'] = { 'h0' => height at the wall start, 'h1' => height at the wall end },
       # floor to the top of the top plates, at each end. w['height'] holds the taller one.

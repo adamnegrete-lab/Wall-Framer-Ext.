@@ -1,5 +1,5 @@
 {
-  "version": "0.23.1",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.23.1.rbz",
-  "notes": "Inspector: problems with a whole wall (stud spacing or plate height different from the wall legend, plate splices, rake math) now turn the pieces they're about red, count as one problem instead of missing studs, and the level message lists each wall's problem with a link to it in the Framing Panel."
+  "version": "0.24.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.24.0.rbz",
+  "notes": "Wall sheathing and roof sheathing, first version. Exterior walls get a Sheathing section in the Frame Wall form (after framing): sheets run vertical or horizontal, sheet size, first sheet from the hook end; corners wrap where a wall butts, openings cut out, seams checked for wood under them. New Roof button: set the roof from the plans (gable or shed, pitch, heel, eave and rake overhangs, truss spacing) and the roof planes and truss layout are drawn; then sheathe it (first sheet in the eave row, ridge row rip) and it's checked joint by joint. Instructor shortcut to sheathe a floor. Restart SketchUp for the Roof button."
 }

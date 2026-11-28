@@ -177,8 +177,8 @@ function clInput(r) {
     var sz = r.size ? document.querySelector('[data-size="' + r.key + '"]').value : null;
     call('set_row', { key: r.key, v: f.value, size: sz });
   }
-  if (r.input === 'corner' || r.input === 'backing' || r.input === 'oc') {
-    var opts = r.input === 'corner' ? S.corner_opts : r.input === 'backing' ? S.backing_opts : null;
+  if (r.input === 'corner' || r.input === 'backing' || r.input === 'oc' || r.input === 'pick') {
+    var opts = r.input === 'pick' ? r.opts : r.input === 'corner' ? S.corner_opts : r.input === 'backing' ? S.backing_opts : null;
     f = el('select', { 'data-key': r.key, 'aria-label': r.label });
     f.appendChild(el('option', { value: '', text: '-- pick --' }));
     if (opts) { for (var k in opts) { var o = el('option', { value: k, text: opts[k] }); if (k === r.value) o.selected = true; f.appendChild(o); } }

@@ -10,7 +10,7 @@ module DMACC
     module Updater
       PREF = 'DMACC_WallFramer'.freeze
       DEFAULT_URL = 'https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/version.json'.freeze
-      FILES = %w[version framing corners joints inspector takeoff answer_key stock shop project builder cutlist
+      FILES = %w[version framing corners joints inspector takeoff answer_key stock shop project builder cutlist roof
                  views tools corner_tool guided_tool demo_tool dialogs instructor updater main].freeze
 
       class << self

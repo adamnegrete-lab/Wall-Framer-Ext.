@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roof</title>
+<style>
+  :root { --ink:#1d1d1d; --mute:#666; --line:#ccc; --bg:#f6f6f4; --err:#b3261e; --errbg:#fdecea; --ok:#1b6e2d; --okbg:#e7f4e8; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); margin: 0; }
+  header { padding: 10px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; }
+  main { padding: 6px 14px 70px; }
+  h2 { font-size: 15px; margin: 16px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line); }
+  .note { color: var(--mute); font-size: 13px; margin: 6px 0 10px; }
+  .set { display: grid; grid-template-columns: 300px 220px 1fr; gap: 8px 10px; align-items: center; }
+  select, input { font: inherit; padding: 3px 5px; border: 1px solid #aaa; border-radius: 3px; width: 100%; }
+  button.btn { font: inherit; padding: 6px 12px; border: 1px solid #888; background: #fff; border-radius: 4px; cursor: pointer; }
+  button.primary { background: #1d1d1d; color: #fff; border-color: #1d1d1d; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
+  .bar .spacer { flex: 1; }
+  .err { background: var(--errbg); color: var(--err); padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
+  .ok { background: var(--okbg); color: var(--ok); padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
+  .facts { color: var(--mute); font-size: 13px; }
+</style>
+</head>
+<body>
+<header><h1>Roof - take it off the plans, then sheathe it</h1></header>
+<main>
+  <p class="note">The roof sits on the top floor's exterior walls. Take the roof off the elevations and wall sections:
+    the roof type, the pitch, the heel height of the trusses, and the overhangs. The model lays the trusses out from the gable end at the spacing you pick.</p>
+  <div id="errors"></div>
+  <h2>The roof</h2>
+  <div class="set">
+    <label for="type">Roof type</label>
+    <select id="type"><option value="gable">Gable (two slopes, ridge in the middle)</option><option value="shed">Shed (one slope)</option></select>
+    <span class="facts"></span>
+    <label for="ridge">Ridge runs (gable) / slope runs across (shed)</label>
+    <select id="ridge"><option value="long">Along the long walls</option><option value="short">Along the short walls</option></select>
+    <span class="facts" id="fp"></span>
+    <label for="pitch">Pitch (rise in 12)</label>
+    <input id="pitch" placeholder="5">
+    <span class="facts">From the elevations - like the 5/12 symbol.</span>
+    <label for="heel">Heel height (top of the plates to the bottom of the sheathing)</label>
+    <input id="heel" placeholder="4 1/2">
+    <span class="facts">From the wall section or the truss drawings.</span>
+    <label for="eave">Eave overhang (out from the wall framing)</label>
+    <input id="eave" placeholder="16">
+    <span class="facts"></span>
+    <label for="rake">Rake overhang (past the gable end)</label>
+    <input id="rake" placeholder="12">
+    <span class="facts"></span>
+    <label for="truss_oc">Truss spacing</label>
+    <select id="truss_oc"><option value="24">24" O.C.</option><option value="16">16" O.C.</option></select>
+    <span class="facts"></span>
+  </div>
+  <p><button class="btn primary" id="save-roof">Set the roof</button> <span class="facts" id="roof-facts"></span></p>
+
+  <h2>Roof sheathing</h2>
+  <p class="note">4x8 sheets run along the eave, starting at the bottom edge. Full 4' rows go up the slope; the last row at the
+    ridge gets ripped. Joints between sheets land on the center of a truss and stagger 4' from row to row.
+    Start each row at the left rake edge (looking at the slope).</p>
+  <div class="set">
+    <label for="first">First sheet in the eave row (length from the rake edge)</label>
+    <input id="first" placeholder="length">
+    <span class="facts">Cut it so its end lands on the center of a truss.</span>
+    <label for="ridge_rip">Ridge row (rip width)</label>
+    <input id="ridge_rip" placeholder="width">
+    <span class="facts">The length of the slope from the eave edge to the ridge, minus the full 4' rows.</span>
+  </div>
+  <p><button class="btn primary" id="save-sheath">Sheathe the roof</button></p>
+  <div id="check"></div>
+</main>
+<div class="bar">
+  <span id="status" class="note"></span>
+  <span class="spacer"></span>
+  <button class="btn" id="close">Close</button>
+</div>
+<script>
+var S = null;
+function $(id) { return document.getElementById(id); }
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var k in (attrs || {})) { if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+  return e;
+}
+function call(n, p) { $('status').textContent = 'Working...'; sketchup[n](JSON.stringify(p || {})); }
+function load(state) {
+  S = state;
+  var r = state.roof || {};
+  ['type', 'ridge', 'truss_oc'].forEach(function (k) { if (r[k]) $(k).value = String(r[k]); });
+  ['pitch', 'heel', 'eave', 'rake', 'first', 'ridge_rip'].forEach(function (k) { $(k).value = r[k + '_text'] || ''; });
+  $('fp').textContent = state.footprint || '';
+  $('roof-facts').textContent = state.facts || '';
+  showErrors(state.errors || []);
+  var box = $('check'); box.innerHTML = '';
+  if (state.check) {
+    if (state.check.length) box.appendChild(el('div', { 'class': 'err' }, state.check.map(function (c) { return el('div', { text: c }); })));
+    else box.appendChild(el('div', { 'class': 'ok', text: 'Roof sheathing passes: every joint on a truss, the ridge row fits.' }));
+  }
+  $('status').textContent = state.status || '';
+}
+function showErrors(errs) {
+  $('errors').innerHTML = '';
+  if (errs && errs.length) $('errors').appendChild(el('div', { 'class': 'err' }, errs.map(function (e) { return el('div', { text: e }); })));
+}
+function setStatus(t) { $('status').textContent = t || ''; }
+$('save-roof').onclick = function () {
+  call('save_roof', { type: $('type').value, ridge: $('ridge').value, pitch: $('pitch').value, heel: $('heel').value,
+                      eave: $('eave').value, rake: $('rake').value, truss_oc: $('truss_oc').value });
+};
+$('save-sheath').onclick = function () { call('save_roof_sheath', { first: $('first').value, ridge_rip: $('ridge_rip').value }); };
+$('close').onclick = function () { sketchup.close(''); };
+sketchup.ready('');
+</script>
+</body>
+</html>

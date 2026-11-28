@@ -413,6 +413,23 @@ finding('grade report failed to build') unless html.include?('Grade Report')
 YD.fire('ready')
 ld = YD.last('load')
 puts "   job notes: #{ld['notes']['items'].size} items, plans: #{ld['notes']['plans'].size} openings"
+# sheathing on every exterior wall (the plans' answer), then the roof off the plans + its sheathing
+if KEY == 'H'
+  ext = Builder.all_walls.select { |w| Framing.sheathable?(Builder.params_of(w)) && Builder.stage(Builder.params_of(w)) == 'framed' }
+  ext.each { |w| CutList.fill_sheathing(w) }
+  bad = ext.flat_map do |w|
+    q = Builder.params_of(w)
+    Inspector.inspect_wall(q, q['entries'], student_layout: true)['issues'].select { |i| i.slot_id.start_with?('SHEATH') }.map { |i| "#{q['id']}: #{i.message}" }
+  end
+  bad.empty? ? puts("   sheathing: #{ext.size} exterior walls, every seam on a stud") : bad.first(4).each { |b| finding("sheathing: #{b}") }
+  Project.update { |d| d['roof'] = { 'type' => 'gable', 'ridge' => 'long', 'pitch' => 5.0, 'heel' => 12.75, 'eave' => 15.0, 'rake' => 12.0, 'truss_oc' => 24.0 } }
+  Project.update { |d| d['roof'] = d['roof'].merge(Roof.answer) }
+  Roof.redraw
+  rc = Roof.check
+  pl = Roof.planes.first
+  rc.empty? ? puts("   roof: #{Roof.planes.size} slopes over Level 2, #{pl['trusses'].size} trusses, #{Roof.planes.sum { |x| Roof.sheets(x).size }} sheets, passes") : rc.each { |c| finding("roof: #{c}") }
+end
+
 # every other dialog opens on the finished model without errors
 begin
   Dialogs.open_setup; sd = UI::HtmlDialog.all.last; sd.fire('ready') if sd.cbs['ready']

@@ -1,7 +1,7 @@
 require 'sketchup.rb'
 require 'json'
 
-%w[version updater views framing corners joints inspector takeoff answer_key stock shop project builder cutlist tools corner_tool guided_tool demo_tool dialogs instructor].each do |f|
+%w[version updater views framing corners joints inspector takeoff answer_key stock shop project builder cutlist roof tools corner_tool guided_tool demo_tool dialogs instructor].each do |f|
   Sketchup.require(File.join(__dir__, f))
 end
 
@@ -97,7 +97,8 @@ module DMACC
           r = Inspector.inspect_wall(p, p['entries'], level: 'fix', table: table, student_layout: Project.settings['student_layout'])
           framing[p['id']] = { 'correct' => r['correct'], 'total' => r['total'] }
         end
-        { 'walls' => walls.map { |w| Builder.snapshot_wall(w) }, 'framing' => framing, 'wall_types' => d['wall_types'],
+        { 'walls' => walls.map { |w| Builder.snapshot_wall(w) }, 'framing' => framing, 'wall_types' => d['wall_types'], 'roof' => d['roof'],
+          'roof_check' => (Roof.sheath_ready? ? Roof.check : nil),
           'takeoff' => d['takeoff_score'] ? { 'score' => d['takeoff_score'] } : nil,
           'log' => d['log'], 'takeoff_log' => d['takeoff_log'] }
       end
@@ -113,7 +114,7 @@ module DMACC
         return UI.messagebox("Fill in the Wall Legend before exporting the key: #{todo.join(', ')}.") unless todo.empty?
         key = { 'format' => 'dmacc-wall-framer-key-1', 'created' => Time.now.strftime('%Y-%m-%d %H:%M'),
                 'model' => Sketchup.active_model.title, 'walls' => walls.map { |w| Builder.snapshot_wall(w) },
-                'wall_types' => Project.data['wall_types'] }
+                'wall_types' => Project.data['wall_types'], 'roof' => Project.data['roof'] }
         File.write(path, JSON.pretty_generate(key))
         UI.messagebox("Answer key saved (#{walls.size} walls):\n#{path}\n\nKeep this file off student computers.")
       end
@@ -317,6 +318,7 @@ module DMACC
     unless file_loaded?(__FILE__)
       menu = UI.menu('Extensions').add_submenu('Wall Framer')
       menu.add_item('Wall Legend...') { Dialogs.open_legend }
+      menu.add_item('Roof...') { Dialogs.open_roof }
       menu.add_item('Project Setup...') { Dialogs.open_setup }
       menu.add_item('Framing Panel') { Dialogs.open_yard }
       menu.add_item('Demo Tool (pull pieces)') { demo_tool }
@@ -329,6 +331,7 @@ module DMACC
       inst.add_item("Fill This Wall's Cut List (right answers)") { Instructor.fill_wall }
       inst.add_item('Frame Every Wall on This Floor') { Instructor.frame_floor }
       inst.add_item('Reset This Wall') { Instructor.reset_wall }
+      inst.add_item('Sheath Every Exterior Wall on This Floor') { Instructor.sheath_floor }
       inst.add_item('Clear the Wall Legend (student template)') { Instructor.clear_legend }
       inst.add_separator
       inst.add_item('Export Answer Key...') { export_key }
@@ -398,8 +401,8 @@ module DMACC
       tb
     end
 
-    # v5 adds the Wall Legend button; a session that already built v4 picks it up on restart
-    unless file_loaded?('dmacc_wf_toolbars_v4') || file_loaded?('dmacc_wf_toolbars_v5')
+    # v5 added the Wall Legend button, v6 the Roof button; a session that built an older set picks it up on restart
+    unless file_loaded?('dmacc_wf_toolbars_v4') || file_loaded?('dmacc_wf_toolbars_v5') || file_loaded?('dmacc_wf_toolbars_v6')
       # retire the one-toolbar layout from before 0.20
       %w[Wall\ Framer Wall\ Framer\ Tools Wall\ Framer\ Steps].each do |old|
         UI.toolbar(old).hide if UI.respond_to?(:toolbar_names) && UI.toolbar_names.include?(old)
@@ -412,7 +415,8 @@ module DMACC
         ['Tape Measure (Continue framing in the form when done)', 'tape', proc { tape_tool }],
         ['Demo - click a piece to pull it (Esc when done)', 'demo', proc { demo_tool }],
         ['Double Top Plates (top view)', 'dtp', proc { dtp_tool }],
-        ['Request Inspection (whole floor)', 'inspect', proc { inspect_tool }]
+        ['Request Inspection (whole floor)', 'inspect', proc { inspect_tool }],
+        ['Roof - set it from the plans, then sheathe it', 'roof', proc { Dialogs.open_roof }]
       ])
       make_toolbar('Wall Framer - Lists', [
         ['Cut List - the Frame Wall form for this wall', 'cutlist', proc { cut_list_tool }],
@@ -421,7 +425,7 @@ module DMACC
         ['Shop Drawing', 'shop', proc { shop_tool }],
         ['Takeoff', 'takeoff', proc { Dialogs.open_takeoff }]
       ])
-      file_loaded('dmacc_wf_toolbars_v5')
+      file_loaded('dmacc_wf_toolbars_v6')
     end
   end
 end

@@ -10,6 +10,7 @@ module DMACC
       TAG_FRAMING = 'Framing'.freeze
       TAG_MARKS = 'Framing - Layout Marks'.freeze
       TAG_LABELS = 'Framing - Wall Labels'.freeze
+      TAG_SHEATH = 'Framing - Sheathing'.freeze
 
       ROLE_COLORS = {
         'Common Stud' => [235, 215, 175], 'King Stud' => [150, 190, 110],
@@ -475,9 +476,18 @@ module DMACC
               side = Joints.local(sh, mid)[1] > sh['depth'] / 2.0 ? 'in' : 'out'
               tees << { 'id' => j['butt'], 'a0' => j['a0'].round(4), 'a1' => j['a1'].round(4), 'side' => side }
             end
-            next if p['corner_need'] == need && (p['tee_need'] || []) == tees
+            # sheathing on a wall that butts wraps the corner: past its end by the other wall's depth
+            # plus that wall's sheathing, so the two meet on the outside corner
+            ext = { 'start' => 0.0, 'end' => 0.0 }
+            joints.each do |j|
+              next unless j['butt'] == p['id'] && j['kind'] == 'corner'
+              other = shapes.find { |x| x['id'] == j['through'] } or next
+              ext[j['end']] = (other['depth'] + Framing::SHEATH_T).round(4)
+            end
+            next if p['corner_need'] == need && (p['tee_need'] || []) == tees && p['sheath_ext'] == ext
             p['corner_need'] = need
             p['tee_need'] = tees
+            p['sheath_ext'] = ext
             set_params(w, p)
           end
         end
@@ -1189,6 +1199,7 @@ module DMACC
         add_chalk_lines(model, group.entities, params) unless params['home'] # on the table they stay on the deck
         add_plate_marks(model, group.entities, params) if Inspector.complete?(entries['BP'])
         add_hook_marks(model, group.entities, params, entries)
+        add_sheathing(model, group.entities, params, flags)
         add_wall_label(model, group.entities, params)
         params['home'] ? draw_ghost(group) : remove_ghost(params['id'])
         lock(group) # can't be opened or nudged by accident; Tape Measure still snaps to it
@@ -1383,6 +1394,43 @@ module DMACC
         line.call([hook, 0], [hook - dir * size * 0.6, -size * 0.32])
         pts = (0..20).map { |i| an = Math::PI * 2 * i / 20; [stop + r * Math.cos(an), r * Math.sin(an)] }
         pts.each_cons(2) { |p1, p2| line.call(p1, p2) }                    # the 0
+      end
+
+      # Sheathing on the outside face, each sheet its own group, openings cut out.
+      def add_sheathing(model, ents, params, flags)
+        return unless Framing.sheath_ready?(params) && stage(params) == 'framed'
+        t = Framing::SHEATH_T
+        osb = material(model, 'Sheathing - OSB', [206, 172, 112])
+        red = material(model, 'Framing - FLAGGED', [220, 40, 40])
+        tg = tag(model, TAG_SHEATH)
+        holes = (params['openings'] || []).map do |o|
+          x0 = o['x'].to_f
+          z0 = o['type'] == 'Window' ? o['sill'].to_f : 0.0
+          [x0, x0 + o['width'].to_f, z0, o['height'].to_f]
+        end
+        Framing.sheath_sheets(params).each_with_index do |s, i|
+          g = ents.add_group
+          g.name = "Sheathing #{i + 1}"
+          g.layer = tg if g.respond_to?(:layer=)
+          g.set_attribute(DICT, 'sheathing', i)
+          e = g.entities
+          rect = ->(x0, x1, z0, z1) { [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]] }
+          face = e.add_face(rect.call(s['x0'], s['x1'], s['z0'], s['z1']))
+          holes.each do |hx0, hx1, hz0, hz1|
+            a = [hx0, s['x0']].max
+            b = [hx1, s['x1']].min
+            c = [hz0, s['z0']].max
+            d = [hz1, s['z1']].min
+            next if b - a < 0.05 || d - c < 0.05
+            inner = e.add_face(rect.call(a, b, c, d))
+            inner.erase! if inner && inner.respond_to?(:erase!) && !inner.equal?(face)
+          end
+          face = e.grep(Sketchup::Face).max_by { |f| f.respond_to?(:area) ? f.area : 0 } if face.respond_to?(:deleted?) && face.deleted?
+          next unless face
+          face.reverse! if face.normal.y > 0 # push out, away from the framing
+          face.pushpull(t)
+          g.material = flags.include?("SHEATH:#{i}") ? red : osb
+        end
       end
 
       # The hook mark as text, for the framing table (wall always lies the same way there).

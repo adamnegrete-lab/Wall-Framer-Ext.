@@ -146,6 +146,26 @@ module DMACC
           end
         end
 
+        # Roof: taken off the plans, and its sheathing
+        rf_pts = 0
+        rf_max = 0
+        if (kr = key['roof']) && kr['pitch']
+          sr = student['roof'] || {}
+          rf_max += 6
+          chk = lambda do |name, ok, txt|
+            if ok then rf_pts += 1
+            else notes << { 'area' => 'Roof', 'ok' => false, 'text' => "#{name}: #{txt}." }
+            end
+          end
+          chk.call('Roof type', sr['type'] == kr['type'], "#{sr['type'] || 'not set'} (key #{kr['type']})")
+          chk.call('Pitch', (sr['pitch'].to_f - kr['pitch'].to_f).abs < 0.01, "#{sr['pitch'] || 'not set'} in 12 (key #{kr['pitch']})")
+          %w[heel eave rake].each do |k|
+            chk.call(k.capitalize, sr[k] && (sr[k].to_f - kr[k].to_f).abs <= SIZE_TOL, "#{sr[k] ? Framing.fmt_len(sr[k].to_f) : 'not set'} (key #{Framing.fmt_len(kr[k].to_f)})")
+          end
+          chk.call('Roof sheathing', student['roof_check'] && student['roof_check'].empty?,
+                   student['roof_check'] ? student['roof_check'].join(' ') : 'not sheathed')
+        end
+
         log = student['log'] || []
         tk = student['takeoff']
 
@@ -155,6 +175,7 @@ module DMACC
             { 'name' => 'Walls (location, level, type)', 'score' => pct(wall_pts, wall_max) },
             { 'name' => 'Openings (marks, RO sizes, location, headers)', 'score' => pct(op_pts, op_max) },
             { 'name' => 'Framing members', 'score' => pct(f_ok, f_tot) },
+            { 'name' => 'Roof (from the plans) and roof sheathing', 'score' => rf_max.positive? ? pct(rf_pts, rf_max) : nil },
             { 'name' => 'Takeoff', 'score' => tk ? tk['score'] : nil }
           ],
           'inspections' => log.size,

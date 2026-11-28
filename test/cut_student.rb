@@ -22,7 +22,7 @@ module CutStudent
       rows = CutList.rows(p)
       rows = rows.reverse if order == :reverse
       rows = rows.select { |r| only.include?(r['key']) } if only
-      todo = rows.reject { |r| skip.include?(r['key']) || %w[placed none].include?(r['state']) && !r['value'].empty? }
+      todo = rows.reject { |r| skip.include?(r['key']) || r['key'].start_with?('sheath:') || %w[placed none].include?(r['state']) && !r['value'].empty? }
       todo = todo.select { |r| r['value'].empty? || r['state'] == 'error' }
       break if todo.empty?
       todo.each do |r|
