@@ -189,7 +189,7 @@ module DMACC
                               "If not, fix the Stud spacing row in the Frame Wall form.", nil)
         end
         # Plate height different from the legend: fine with a reason, otherwise flagged
-        if (lg = legend_for(wall)) && lg['height'] && (wall['height'].to_f - lg['height'].to_f).abs > 0.01 && !explained?(wall, 'height')
+        if !Framing.rake?(wall) && (lg = legend_for(wall)) && lg['height'] && (wall['height'].to_f - lg['height'].to_f).abs > 0.01 && !explained?(wall, 'height')
           issues << Issue.new('LEGEND:height', 'Plate height', ['explain'],
                               "Different from the wall legend: plate height #{Framing.fmt_len(wall['height'].to_f)}, the legend says #{Framing.fmt_len(lg['height'].to_f)}.",
                               'Do the plans call for it on this wall (a shed high wall, a taller room)? Then explain why in the Framing Panel (This Wall). ' \
@@ -201,6 +201,8 @@ module DMACC
           e = entries[pid] or next
           splices = Framing.plate_splices(e)
           next if splices.empty?
+          # a rake top plate is measured along the slope: where it lands on the wall
+          splices = splices.map { |dd| dd / Framing.rake_sec(wall) } if pid == 'TP:1' && Framing.rake?(wall)
           sp = (wall['oc'] || wall['spacing']).to_f
           studs = slots.select { |sl| sl.kind == :vertical }.map { |sl| Framing.layout_dist(wall, sl.x + Framing::T / 2.0) }
           splices.each do |d|
@@ -214,6 +216,27 @@ module DMACC
                                 "#{name} splice at #{Framing.fmt_len(d)} from the hook end isn't centered on a stud.",
                                 "A plate splice has to land in the middle of a stud so both pieces bear on it. Layout marks fall every #{sp == sp.round ? sp.round : sp}\" from the hook end - a full 16' piece always lands on one.",
                                 { 'role' => name, 'size' => '', 'length' => near, 'length_text' => "splice at #{Framing.fmt_len(near)} from the hook end" })
+          end
+        end
+
+        # Rake wall: the model cut the studs from the student's first stud + common difference,
+        # so one wrong number shows up on every piece - say it once.
+        if Framing.rake?(wall)
+          auto = slots.select do |s|
+            (s.phase == 'commons' && %i[vertical post].include?(s.kind)) || s.expected['role'] == 'King Stud' || (s.phase == 'cripples' && s.anchor == :top)
+          end.map(&:id)
+          off = issues.select { |i| auto.include?(i.slot_id) && i.fields == ['length'] }
+          unless off.empty?
+            issues -= off
+            issues << Issue.new('RAKE:studs', 'Rake studs', ['length'],
+                                "#{off.size} stud#{off.size == 1 ? '' : 's'} don't fit under the sloped top plate.",
+                                'Check the first stud at the hook end (measured to the long point) and the common difference: ' \
+                                'rise over run times the stud spacing.', nil)
+          end
+          a = ((wall['cutlist'] || {})['rake:angle'] || {})['v']
+          if a && (af = Float(a.to_s.delete('°'), exception: false)) && (af - Framing.rake_angle(wall)).abs > 0.5
+            issues << Issue.new('RAKE:angle', 'Top cut angle', ['angle'], "Top cut angle #{af}° doesn't match the slope.",
+                                'The top cut angle is the slope of the top plate: the angle whose tangent is rise over run.', nil)
           end
         end
 

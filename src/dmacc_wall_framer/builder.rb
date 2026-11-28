@@ -67,7 +67,7 @@ module DMACC
         if oc.positive? && (oc - t['spacing'].to_f).abs > 0.01
           out << ['spacing', "studs at #{fmt.call(oc)}\" O.C. (legend #{fmt.call(t['spacing'].to_f)}\")", (p['explain'] || {})['spacing']]
         end
-        if t['height'] && (p['height'].to_f - t['height'].to_f).abs > 0.01
+        if t['height'] && !Framing.rake?(p) && (p['height'].to_f - t['height'].to_f).abs > 0.01
           out << ['height', "plate height #{Framing.fmt_len(p['height'].to_f)} (legend #{Framing.fmt_len(t['height'].to_f)})", (p['explain'] || {})['height']]
         end
         out
@@ -512,9 +512,10 @@ module DMACC
         size = p['stud']
         w = Framing::ACTUAL[size]
         tt = Framing::T
-        sl = Framing.stud_length(p)
         a0 = t['a0'].to_f
         a1 = t['a1'].to_f
+        # rake wall: backing stops under the low side of the sloped plate there
+        sl = Framing.rake?(p) ? [Framing.under_at(p, a0 - tt), Framing.under_at(p, a1 + tt)].min - tt : Framing.stud_length(p)
         stud = ->(x) { { 'role' => 'Backing Stud', 'size' => size, 'length' => sl, 'x' => x, 'y' => 0.0, 'z' => tt, 'dx' => tt, 'dy' => d, 'dz' => sl } }
         geom = []
         narrow = false
@@ -800,7 +801,8 @@ module DMACC
         spans.each_value do |list|
           list.each do |sp|
             rec = seq[sp['i']]
-            len = sp['b'] - sp['a']
+            wq = ws.map { |w| params_of(w) }.find { |q| q['id'] == rec['wall'] }
+            len = (sp['b'] - sp['a']) * (wq ? slope(wq) : 1.0)
             next if rec['len'] && (rec['len'].to_f - len).abs < 0.01
             wp = ws.map { |w| params_of(w) }.find { |p| p['id'] == rec['wall'] }
             if rec['cuts']
@@ -824,7 +826,7 @@ module DMACC
           else
             (p['entries'] ||= {})['TP:2'] = {
               'role' => 'Double Top Plate', 'size' => p['stud'], 'auto' => true,
-              'length' => list.sum { |sp| sp['b'] - sp['a'] },
+              'length' => list.sum { |sp| sp['b'] - sp['a'] } * slope(p),
               'segs' => list.flat_map { |sp| split_at(sp, dtp_splice_xs(p, sp, seq[sp['i']]['cuts'])) },
               'nums' => list.map { |sp| sp['n'] },
               'full' => Joints.free(sh, joints, spans).empty?,
@@ -834,6 +836,11 @@ module DMACC
           set_params(w, p)
           rebuild(w)
         end
+      end
+
+      # a piece cut along a rake wall's slope is this much longer than the run it covers
+      def slope(p)
+        Framing.rake?(p) ? Framing.rake_sec(p) : 1.0
       end
 
       def split_at(sp, xs)
@@ -885,7 +892,7 @@ module DMACC
         return [] if cuts.nil? || cuts.size < 2
         acc = 0.0
         cuts[0..-2].map do |c|
-          acc += c.to_f
+          acc += c.to_f / slope(p)
           Framing.from_end?(p) ? sp['b'] - acc : sp['a'] + acc
         end
       end
@@ -926,7 +933,7 @@ module DMACC
         x = (x || p['length'].to_f / 2).to_f
         sp = dtp_preview(g, x)
         return "That part of #{p['id']} already has its double plate - click a piece to take it off." unless sp
-        len = sp['b'] - sp['a']
+        len = (sp['b'] - sp['a']) * slope(p)
         if len > Framing::STOCK_MAX + 1e-6
           return 'SPLICE' unless cuts && cuts.size > 1
           cuts = cuts.map(&:to_f)
@@ -962,9 +969,20 @@ module DMACC
       end
 
       def interlock(level)
-        _ws, shapes, joints = dtp_context(level)
+        ws, shapes, joints = dtp_context(level)
         spans, = Joints.replay(shapes, joints, dtp_seq)
-        Joints.check_spans(shapes, joints, spans)
+        ps = ws.to_h { |w| q = params_of(w); [q['id'], q] }
+        Joints.check_spans(shapes, joints, spans).map do |c|
+          j = c['joint']
+          tp = ps[j['through']]
+          bp = ps[j['butt']]
+          next c unless tp && bp
+          ht = Framing.top_at(tp, (j['a0'].to_f + j['a1'].to_f) / 2.0)
+          hb = Framing.top_at(bp, j['end'] == 'start' ? 0.0 : bp['length'].to_f)
+          next c if (ht - hb).abs <= 0.5
+          # walls meeting at different heights (a rake wall, a shed's high wall): no lap - framed on site
+          c.merge('ok' => true, 'skipped' => true, 'text' => "#{j['butt']} / #{j['through']}: different plate heights - no lap, framed on site.")
+        end
       end
 
       # Expected members for the whole model, with ideal interlocked double plates.
@@ -1276,11 +1294,25 @@ module DMACC
         defn
       end
 
+      # A member whose outline isn't a box (rake walls): its wall-plane outline pushed through the wall.
+      def poly_definition(model, name, m)
+        pts = m.poly.map { |x, z| [x.to_f - m.x, z.to_f - m.z] }
+        key = 'P|' + name + '|' + format('%.4f', m.dy) + '|' + pts.map { |x, z| format('%.3f,%.3f', x, z) }.join(';')
+        defn = model.definitions.find { |dd| dd.get_attribute(DICT, 'key') == key }
+        return defn if defn
+        defn = model.definitions.add(name)
+        defn.set_attribute(DICT, 'key', key)
+        face = defn.entities.add_face(pts.map { |x, z| [x, 0, z] })
+        face.reverse! if face.normal.y < 0
+        face.pushpull(m.dy)
+        defn
+      end
+
       def place(model, ents, m, params, slot, flagged)
         len_s = Framing.fmt_len(m.length)
         name = "#{m.nominal} #{m.type} #{len_s}"
         key = format('M|%s|%.4f|%.4f|%.4f', name, m.dx, m.dy, m.dz)
-        defn = box_definition(model, name, key, m.dx, m.dy, m.dz)
+        defn = m.poly ? poly_definition(model, name, m) : box_definition(model, name, key, m.dx, m.dy, m.dz)
         defn.set_attribute(DICT, 'role', m.type)
         defn.set_attribute(DICT, 'size', m.nominal)
         defn.set_attribute(DICT, 'length', m.length)
@@ -1315,10 +1347,10 @@ module DMACC
       def add_wall_label(model, ents, params)
         if params['home']
           pt = Geom::Point3d.new(params['length'].to_f / 2.0, Framing.depth(params) / 2.0, -14.0)
-          txt = "#{hook_text(params)}\n#{params['id']} on the framing table"
+          txt = "#{hook_text(params)}\n#{params['id']}#{Framing.rake?(params) ? ' (rake)' : ''} on the framing table"
         else
-          pt = Geom::Point3d.new(params['length'].to_f / 2.0, -14.0, params['height'].to_f + 6)
-          txt = params['id'].to_s
+          pt = Geom::Point3d.new(params['length'].to_f / 2.0, -14.0, Framing.top_at(params, params['length'].to_f / 2.0) + 6)
+          txt = Framing.rake?(params) ? "#{params['id']} (rake)" : params['id'].to_s
         end
         t = ents.add_text(txt, pt)
         return unless t
@@ -1344,8 +1376,7 @@ module DMACC
         dir = hook_at_start ? -1.0 : 1.0 # toward the hook end
         size = [d * 0.8, 4.5].min
         r = size * 0.3
-        z = h + 0.05
-        pt = ->(u, v) { Geom::Point3d.new(u, d / 2.0 + v, z) }
+        pt = ->(u, v) { Geom::Point3d.new(u, d / 2.0 + v, Framing.top_at(params, u) + 0.05) }
         line = ->(p1, p2) { (e = ents.add_line(pt.call(*p1), pt.call(*p2))) && e.respond_to?(:layer=) && (e.layer = tg) }
         line.call([stop + dir * r, 0], [hook, 0])                         # shaft, from the edge of the 0
         line.call([hook, 0], [hook - dir * size * 0.6, size * 0.32])      # arrowhead
@@ -1421,6 +1452,7 @@ module DMACC
         table = Project.header_table
         {
           'id' => p['id'], 'level' => p['level'], 'type' => p['type'], 'height' => p['height'].to_f,
+          'rake' => Framing.rake?(p) ? [p['rake']['h0'].to_f, p['rake']['h1'].to_f].sort : nil,
           'p1' => [a.x.to_f, a.y.to_f], 'p2' => [b.x.to_f, b.y.to_f],
           'openings' => p['openings'].map do |o|
             c = a.offset(t.xaxis, o['x'].to_f + o['width'].to_f / 2.0)

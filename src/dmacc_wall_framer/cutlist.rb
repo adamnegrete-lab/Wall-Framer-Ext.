@@ -27,15 +27,21 @@ module DMACC
         slots ||= Builder.work_slots(p)
         rows = []
         add = ->(key, sec, label, input, ids, extra = {}) { rows << { 'key' => key, 'section' => sec, 'label' => label, 'input' => input, 'slots' => ids }.merge(extra) }
-        add.call('height', 'Plates', 'Plate height', 'height', [])
+        rake = Framing.rake?(p)
+        if rake
+          add.call('rake:hook', 'Plates', 'Plate height at the hook end', 'rakeh', [])
+          add.call('rake:stop', 'Plates', 'Plate height at the stop end (0)', 'rakeh', [])
+        else
+          add.call('height', 'Plates', 'Plate height', 'height', [])
+        end
         add.call('plate:BP', 'Plates', 'Bottom plate', 'lens', ['BP'], 'size' => true)
-        add.call('plate:TP:1', 'Plates', 'Top plate', 'lens', ['TP:1'], 'size' => true)
+        add.call('plate:TP:1', 'Plates', rake ? 'Top plate (cut along the slope)' : 'Top plate', 'lens', ['TP:1'], 'size' => true)
         p['openings'].each do |o|
           mk = o['mark']
           sec = "#{mk} - #{o['type'].downcase}, header #{Framing.header_label(o)}"
           mine = slots.select { |s| s.opening == mk }
           ids = ->(&blk) { mine.select(&blk).map(&:id) }
-          add.call("king:#{mk}", sec, 'King studs', 'len', ids.call { |s| s.expected['role'] == 'King Stud' }, 'size' => true, 'opening' => mk)
+          add.call("king:#{mk}", sec, 'King studs', 'len', ids.call { |s| s.expected['role'] == 'King Stud' }, 'size' => true, 'opening' => mk) unless rake
           add.call("jack:#{mk}", sec, 'Jack studs', 'len', ids.call { |s| s.expected['role'] == 'Jack Stud' }, 'size' => true, 'opening' => mk)
           hdr = ids.call { |s| s.expected['role'] == 'Header' }
           plies = o['plies'].to_i
@@ -46,14 +52,25 @@ module DMACC
             add.call("under:#{mk}", sec, 'Cripples under the sill', 'len',
                      ids.call { |s| s.phase == 'cripples' && s.anchor == :bottom }, 'size' => true, 'opening' => mk, 'layout' => true)
           end
-          add.call("above:#{mk}", sec, 'Header blocks (cripples above)', 'len',
-                   ids.call { |s| s.phase == 'cripples' && s.anchor == :top }, 'size' => true, 'opening' => mk, 'layout' => true)
+          unless rake # on a rake wall the model cuts these from the common difference
+            add.call("above:#{mk}", sec, 'Header blocks (cripples above)', 'len',
+                     ids.call { |s| s.phase == 'cripples' && s.anchor == :top }, 'size' => true, 'opening' => mk, 'layout' => true)
+          end
         end
         add.call('corner:start', STUDS, 'Corner at the hook end', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'start') }.map(&:id))
         add.call('corner:end', STUDS, 'Corner at the stop end (0)', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'end') }.map(&:id))
         add.call('oc', STUDS, 'Stud spacing (on center)', 'oc', [])
-        add.call('common', STUDS, 'Common studs (also end studs + corner post pieces)', 'len',
-                 slots.select { |s| s.phase == 'commons' && s.kind != :backing }.map(&:id), 'size' => true)
+        if rake
+          ids = slots.select do |s|
+            (s.phase == 'commons' && s.kind != :backing) || s.expected['role'] == 'King Stud' || (s.phase == 'cripples' && s.anchor == :top)
+          end.map(&:id)
+          add.call('rake:first', STUDS, 'First stud at the hook end (long point)', 'len', ids, 'size' => true)
+          add.call('rake:diff', STUDS, 'Common difference (each stud on layout)', 'len', [])
+          add.call('rake:angle', STUDS, 'Top cut angle (degrees) - optional', 'angle', [])
+        else
+          add.call('common', STUDS, 'Common studs (also end studs + corner post pieces)', 'len',
+                   slots.select { |s| s.phase == 'commons' && s.kind != :backing }.map(&:id), 'size' => true)
+        end
         (p['tee_need'] || []).each do |t|
           add.call("tee:#{t['id']}", STUDS, "Backing where #{t['id']} tees in", 'backing', ["TEE:#{t['id']}"])
         end
@@ -82,7 +99,11 @@ module DMACC
         e = p['entries'] || {}
         st = store(p)
         defs(p, slots).map do |r|
-          v = r['key'] == 'height' ? { 'v' => Framing.fmt_len(p['height'].to_f) } : (st[r['key']] || {})
+          v = case r['key']
+              when 'height' then { 'v' => Framing.fmt_len(p['height'].to_f) }
+              when 'rake:hook', 'rake:stop' then { 'v' => Framing.fmt_len(rake_end_h(p, r['key'])) }
+              else st[r['key']] || {}
+              end
           r = r.merge('value' => v['v'].to_s, 'size_val' => v['size'] || p['stud'])
           r.merge(status(p, r, v, by, e))
         end
@@ -96,6 +117,19 @@ module DMACC
           note = th && (p['height'].to_f - th).abs > 0.01 ? "Changed - the wall legend says #{Framing.fmt_len(th)}." : 'From the wall legend.'
           return { 'state' => 'placed', 'note' => note }
         end
+        if r['input'] == 'rakeh'
+          return { 'state' => 'placed', 'note' => 'From the plans.' } if key == 'rake:hook'
+          longer = rake_longer?(p)
+          return { 'state' => 'placed', 'note' => "That's #{Framing.rake_pitch(p)} in 12 - studs get #{longer ? 'longer' : 'shorter'} away from the hook end." }
+        end
+        if key == 'rake:diff'
+          return { 'state' => 'todo', 'note' => "How much each stud on layout gets #{rake_longer?(p) ? 'longer' : 'shorter'}, stud to stud." } if v['v'].to_s.empty?
+          return { 'state' => 'placed', 'note' => 'Saved - the model cuts every stud, king and header block from it.' }
+        end
+        if r['input'] == 'angle'
+          return { 'state' => 'none', 'note' => 'Optional - the angle you set the saw to for the top cuts.' } if v['v'].to_s.empty?
+          return { 'state' => 'placed', 'note' => 'Saved.' }
+        end
         case r['input']
         when 'corner'
           end_name = key.split(':').last
@@ -106,7 +140,7 @@ module DMACC
           other = end_name == 'start' ? 'end' : 'start'
           why = if !(st["corner:#{other}"] || {})['v'] then "pick the #{other == 'end' ? 'stop end' : 'hook end'} corner too"
                 elsif !(st['oc'] || {})['v'] then 'pick the stud spacing'
-                elsif !(st['common'] || {})['v'] then 'type the common stud length'
+                elsif !(st['common'] || {})['v'] && !(st['rake:first'] || {})['v'] then 'type the common stud length'
                 elsif !p['openings_done'] then 'enter the openings above first'
                 else 'finish the openings first'
                 end
@@ -135,11 +169,15 @@ module DMACC
           return { 'state' => 'placed', 'note' => r['slots'].size > 1 ? "All #{have} in." : 'In.' }
         end
         if r['input'] == 'lens' && (en = e[r['slots'].first]) && en['full'] == false
-          return { 'state' => 'short', 'note' => "Short of the wall end - #{Framing.fmt_len(p['length'].to_f - (en['pieces'] || []).sum { |x| x['length'].to_f })} " \
+          need = p['length'].to_f * (Framing.rake?(p) && r['slots'].first == 'TP:1' ? Framing.rake_sec(p) : 1.0)
+          return { 'state' => 'short', 'note' => "Short of the wall end - #{Framing.fmt_len(need - (en['pieces'] || []).sum { |x| x['length'].to_f })} " \
                                                  'still to go. Splice in the next piece (comma between pieces).' }
         end
         why = r['slots'].map { |id| by[id] && !Inspector.slot_done?(by[id], e[id]) ? Builder.gate_reason(p, by[id]) : nil }.compact.first
-        if key == 'common' && !p['oc']
+        if key == 'rake:first' && p['oc'] && !(store(p)['rake:diff'] || {})['v']
+          why = 'Type the common difference below - then every stud goes in.'
+        end
+        if %w[common rake:first].include?(key) && !p['oc']
           st = store(p)
           why = if !p['openings_done'] then 'Waits for the openings - enter them above (or No openings in this wall).'
                 elsif !(st['corner:start'] || {})['v'] || !(st['corner:end'] || {})['v'] then 'Pick both corners first.'
@@ -151,7 +189,9 @@ module DMACC
 
       # Every row the student has to fill has a value (rows with nothing to place don't count).
       def all_filled?(rows)
-        rows.all? { |r| !r['value'].to_s.empty? || r['state'] == 'none' || (r['slots'].empty? && %w[len lens].include?(r['input'])) }
+        rows.all? do |r|
+          !r['value'].to_s.empty? || r['state'] == 'none' || (r['slots'].empty? && %w[len lens].include?(r['input']) && r['key'] != 'rake:diff')
+        end
       end
 
       def pieces_text(en)
@@ -166,6 +206,7 @@ module DMACC
       # message for a value that can't be read, else nil.
       def set(group, key, text, size = nil)
         return set_height(group, text) if key == 'height'
+        return set_rake_height(group, key, text) if %w[rake:hook rake:stop].include?(key)
         p = Builder.params_of(group)
         text = text.to_s.strip
         r = defs(p).find { |x| x['key'] == key } or return 'That row is gone - the wall changed.'
@@ -189,6 +230,9 @@ module DMACC
             return 'Pick a corner.' unless CORNERS.key?(text)
           when 'backing'
             return 'Pick the backing.' unless BACKING.key?(text)
+          when 'angle'
+            a = Float(text.delete('°').strip, exception: false)
+            return "Type the angle in degrees, like 18.4." unless a && a >= 0 && a < 60
           end
         end
         if (why = in_the_way(group, r, text, size))
@@ -255,7 +299,12 @@ module DMACC
           end
           pcs << len
           [pcs.map { |l| Framing.fmt_len(l) }.join(', '), first.expected['size']]
+        when 'angle'
+          [Framing.rake_angle(p).to_s]
+        when 'rakeh' then nil
         else
+          return [Framing.fmt_len(rake_first(p)), p['stud']] if r['key'] == 'rake:first'
+          return [Framing.fmt_len(rake_diff(p))] if r['key'] == 'rake:diff'
           first ||= slots.find { |s| s.phase == 'commons' && s.kind == :vertical } if r['key'] == 'common'
           return nil unless first
           [Framing.fmt_len(first.expected['length']), first.expected['size']]
@@ -430,6 +479,8 @@ module DMACC
           moved = err.nil?
         when 'len', 'lens'
           return false if r['key'] == 'common' && !p['oc'] # studs go in with the layout
+          return apply_rake_studs(group, r, v) if r['key'] == 'rake:first'
+          return false if r['key'] == 'rake:diff'
           want_lens = r['input'] == 'lens' ? parse_list(v['v']) : [Framing.parse_len(v['v'])]
           return false unless want_lens
           by = Builder.work_slots(p).to_h { |s| [s.id, s] }
@@ -459,6 +510,135 @@ module DMACC
           Builder.set_params(group, p)
         end
         moved && err.nil?
+      end
+
+      # ---------- rake walls ----------
+
+      def rake_end_h(p, key)
+        hook_start = !Framing.from_end?(p)
+        at_start = (key == 'rake:hook') == hook_start
+        (at_start ? p['rake']['h0'] : p['rake']['h1']).to_f
+      end
+
+      # studs get longer going away from the hook end?
+      def rake_longer?(p)
+        dir = Framing.from_end?(p) ? -1.0 : 1.0
+        Framing.rake_tan(p) * dir > 0
+      end
+
+      # the right answers
+      def rake_first(p)
+        len = p['length'].to_f
+        Framing.from_end?(p) ? Framing.rake_stud_at(p, len - Framing::T) : Framing.rake_stud_at(p, 0.0)
+      end
+
+      def rake_diff(p)
+        Framing.rake_tan(p).abs * (p['oc'] || p['spacing']).to_f
+      end
+
+      # Long-point x of the hook-end end stud: where the first stud is measured.
+      def rake_x0(p)
+        len = p['length'].to_f
+        Framing.from_end?(p) ? Framing.rake_long_x(p, len - Framing::T, len) : Framing.rake_long_x(p, 0.0, Framing::T)
+      end
+
+      # The length the student's first stud + common difference give a piece at x0..x1.
+      def rake_len_for(p, first, diff, slot)
+        w = slot.kind == :post ? Framing::ACTUAL[p['stud']] : Framing::T
+        xl = Framing.rake_long_x(p, slot.x, slot.x + w)
+        sp = (p['oc'] || p['spacing']).to_f
+        l = first + (rake_longer?(p) ? 1 : -1) * diff * (xl - rake_x0(p)).abs / sp
+        if slot.kind == :vertical && slot.anchor == :top
+          # header block: from the header up to the plate, on that same line
+          l = l + Framing::T - (slot.z - slot.expected['length'].to_f)
+        end
+        l
+      end
+
+      # First stud + common difference -> every full-height piece and header block on the wall.
+      def apply_rake_studs(group, r, v)
+        p = Builder.params_of(group)
+        return false unless p['oc']
+        dv = (store(p)['rake:diff'] || {})['v']
+        first = Framing.parse_len(v['v'])
+        diff = dv && Framing.parse_len(dv)
+        return false unless first && diff
+        by = Builder.work_slots(p).to_h { |s| [s.id, s] }
+        moved = false
+        err = nil
+        r['slots'].each do |id|
+          slot = by[id] or next
+          p = Builder.params_of(group)
+          # right first stud + common difference (to a 1/16 tape): every piece is cut to the slope
+          right = (first - rake_first(p)).abs <= 1.0 / 16 + 1e-6 && (diff - rake_diff(p)).abs <= 1.0 / 16 + 1e-6
+          l = right ? (slot.expected['length'].to_f * 16).round / 16.0 : rake_len_for(p, first, diff, slot).round(4)
+          next if l <= 0.5
+          size = v['size'] || p['stud']
+          cur = (e = (p['entries'] || {})[id]) ? (e['pieces'] || [e]).map { |x| [x['size'], x['length'].to_f] } : []
+          next if same?(cur, [[size, l]])
+          next if Builder.gate_reason(p, slot)
+          pull(group, id) unless cur.empty?
+          err = Builder.nail_supplied(group, slot, size, l)
+          moved = true
+          break if err
+        end
+        p = Builder.params_of(group)
+        st = store(p)
+        if st[r['key']]
+          if err then st[r['key']]['err'] = err else st[r['key']].delete('err') end
+          Builder.set_params(group, p)
+        end
+        moved && err.nil?
+      end
+
+      # Heights at each end, from the plans. Standing with studs in: lay it down first.
+      def set_rake_height(group, key, text)
+        h = Framing.parse_len(text.to_s.strip)
+        return "Couldn't read \"#{text}\". Try 97 1/8 or 8' 1-1/8\"." unless h
+        return "That's not a wall height - plate height is floor to the top of the top plates." unless h.between?(36, 288)
+        p = Builder.params_of(group)
+        return nil if (h - rake_end_h(p, key)).abs < 0.001
+        studs = Builder.work_slots(p).any? { |s| s.kind == :vertical && Inspector.slot_done?(s, (p['entries'] || {})[s.id]) }
+        if studs && !Builder.on_table?(group)
+          return "#{p['id']} is standing with studs in - lay it back down (button at the bottom) before changing its heights."
+        end
+        at_start = (key == 'rake:hook') == !Framing.from_end?(p)
+        p['rake'][at_start ? 'h0' : 'h1'] = h
+        p['height'] = [p['rake']['h0'], p['rake']['h1']].max
+        test = p.merge({})
+        return "That makes the studs too short at the low end." if Framing.stud_length(test) < 12
+        Builder.set_params(group, p)
+        Builder.rebuild(group)
+        apply(group)
+        nil
+      end
+
+      # "This is a rake wall": only before the plates go in.
+      def set_rake(group, on)
+        p = Builder.params_of(group)
+        return nil if on == Framing.rake?(p)
+        e = p['entries'] || {}
+        if %w[BP TP:1].any? { |id| Inspector.complete?(e[id]) }
+          return "#{p['id']}'s plates are in - take them out (empty the plate rows) before changing it to #{on ? 'a rake wall' : 'a level wall'}."
+        end
+        if on
+          p['rake'] = { 'h0' => p['height'].to_f, 'h1' => p['height'].to_f }
+        else
+          p.delete('rake')
+          t = Project.wall_type(p['type'])
+          p['height'] = t['height'].to_f if t && t['height']
+          p.delete('height_custom')
+        end
+        st = store(p)
+        %w[common rake:first rake:diff rake:angle].each { |k| st.delete(k) }
+        st.keys.grep(/\A(king|above):/).each { |k| st.delete(k) }
+        Builder.set_params(group, p)
+        pull_layout(group) if Builder.params_of(group)['oc']
+        p = Builder.params_of(group)
+        Builder.work_slots(p).select { |s| s.expected['role'] == 'King Stud' }.each { |s| pull(group, s.id) }
+        Builder.rebuild(group)
+        apply(group)
+        nil
       end
 
       def same?(a, b)

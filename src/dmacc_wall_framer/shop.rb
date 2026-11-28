@@ -37,7 +37,7 @@ module DMACC
           <div class="bar"><button onclick="window.print()">Print</button></div>
           <h1>Shop Drawing - #{h(wall['id'])} (#{h(wall['type'])})</h1>
           <div class="meta">#{h(wall['level'])} | #{Framing.fmt_len(wall['length'])} long |
-          #{h(wall['stud'])} @ #{wall['spacing']}" O.C. | #{Framing.fmt_len(wall['height'])} overall |
+          #{h(wall['stud'])} @ #{wall['spacing']}" O.C. | #{Framing.rake?(wall) ? "rake wall, #{Framing.fmt_len(Framing.top_at(wall, 0))} to #{Framing.fmt_len(Framing.top_at(wall, wall['length'].to_f))} (#{Framing.rake_pitch(wall)} in 12)" : "#{Framing.fmt_len(wall['height'])} overall"} |
           #{wall['top_plates'].to_i == 2 ? 'double' : 'single'} top plate | viewed from the framing side, wall start on the LEFT</div>
           #{svg(wall, slots, opts)}
           #{legend(opts)}
@@ -66,8 +66,25 @@ module DMACC
           out << format('<text x="%.1f" y="%.1f" font-size="%d" text-anchor="%s" font-weight="%s" font-family="Arial">%s</text>',
                         x, y, size, anchor, weight, h(t))
         end
+        poly = lambda do |pts, fill = '#fff', sw = 0.8|
+          out << format('<polygon points="%s" fill="%s" stroke="#000" stroke-width="%.1f"/>',
+                        pts.map { |x, z| format('%.1f,%.1f', ox + x * s, oy - z * s) }.join(' '), fill, sw)
+        end
+        rake = Framing.rake?(wall)
+        # a rake wall's members are drawn to the slope
+        piece = lambda do |sl, fill|
+          if rake && (ms = Framing.members_for_entry(wall, sl, sl.expected.merge('length' => sl.expected['length']))) && ms.any?(&:poly)
+            ms.each { |m| m.poly ? poly.call(m.poly, fill) : r.call(m.x, m.z, m.x + m.dx, m.z + m.dz, fill) }
+          else
+            r.call(*Framing.slot_box(sl), fill)
+          end
+        end
         # wall outline
-        r.call(0, 0, len, ht, '#fff', 1.4)
+        if rake
+          poly.call([[0, 0], [len, 0], [len, Framing.top_at(wall, len)], [0, Framing.top_at(wall, 0)]], '#fff', 1.4)
+        else
+          r.call(0, 0, len, ht, '#fff', 1.4)
+        end
         # openings (RO)
         (wall['openings'] || []).each do |o|
           x0 = o['x'].to_f
@@ -82,13 +99,12 @@ module DMACC
         # members
         if opts['elevation']
           slots.each do |sl|
-            x0, z0, x1, z1 = Framing.slot_box(sl)
             fill = sl.expected['role'] =~ /Plate/ ? '#d9d9d9' : sl.expected['role'] == 'Header' ? '#bfbfbf' : '#efefef'
-            r.call(x0, z0, x1, z1, fill)
+            piece.call(sl, fill)
           end
         else
           # plates only
-          slots.select { |sl| sl.expected['role'] =~ /Plate/ }.each { |sl| r.call(*Framing.slot_box(sl), '#d9d9d9') }
+          slots.select { |sl| sl.expected['role'] =~ /Plate/ }.each { |sl| piece.call(sl, '#d9d9d9') }
         end
         # layout marks on the bottom plate
         verts = slots.select { |sl| sl.kind == :vertical }

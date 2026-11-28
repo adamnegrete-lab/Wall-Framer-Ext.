@@ -80,6 +80,7 @@ module DMACC
           d.add_action_callback('set_row') { |_c, a| set_row(JSON.parse(a)) }
           d.add_action_callback('build_stand') { |_c, _a| build_and_stand }
           d.add_action_callback('lay_down') { |_c, _a| lay_back_down }
+          d.add_action_callback('set_rake') { |_c, a| set_rake(JSON.parse(a)['on']) }
           d.add_action_callback('stand_up') do |_c, _a|
             g = frame_group or next
             activate_tool
@@ -108,6 +109,20 @@ module DMACC
 
         def ready_to_build?(p)
           p['openings_done'] && CutList.all_filled?(CutList.rows(p))
+        end
+
+        # "This is a rake wall" (asks first when turning it on).
+        def set_rake(on)
+          g = frame_group or return
+          onto_table(g)
+          if on && UI.messagebox('Rake walls are for special cases like shed side walls and stair walls. ' \
+                                 'Only make this a rake wall if your plans show a sloped top plate here. Make it a rake wall?', MB_YESNO) != IDYES
+            return send_frame
+          end
+          err = nil
+          operation(on ? 'Rake Wall' : 'Level Wall') { err = CutList.set_rake(g, on) }
+          send_frame
+          js(@frame, 'setStatus', err || (on ? 'Rake wall: enter the plate height at each end from the plans, then the plates.' : 'Back to a level wall.'))
         end
 
         # A standing wall back onto the framing table (asks first; names what comes off).
@@ -197,6 +212,8 @@ module DMACC
             'stage' => Builder.stage(p), 'next' => next_hint(p),
             'on_table' => Builder.on_table?(group),
             'table_on' => !!Project.settings['framing_table'],
+            'rake' => Framing.rake?(p),
+            'rake_ok' => %w[BP TP:1].none? { |id| Inspector.complete?((p['entries'] || {})[id]) },
             'ready_to_build' => ready_to_build?(p),
             'header_tables' => Project.sfpa_tables,
             'start_side' => Framing.from_end?(p) ? 'right' : 'left',

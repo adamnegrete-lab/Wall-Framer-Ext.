@@ -61,6 +61,8 @@
     Keep the Tape Measure handy: measure the openings on the table for cripples, headers and header blocks.
     Lengths: 92 5/8 or 7' 8-5/8". Plates over 16' get spliced - type each piece from the hook end with a comma between.</p>
   <div class="row cl head"><div>Piece</div><div>Lumber</div><div>Cut length / choice</div><div>Status</div></div>
+  <p class="note" id="rake-box"><label><input type="checkbox" id="rake" style="width:auto"> <strong>This is a rake wall</strong> (sloped top plate - shed side walls, stair walls)</label>
+    <span id="rake-why"></span></p>
   <div id="cl-plates"></div>
 
   <section id="openings">
@@ -285,6 +287,7 @@ function rowsUpdate(u) {
 }
 $('stand').addEventListener('click', function () { call('build_stand', {}); });
 $('lay-down').addEventListener('click', function () { call('lay_down', {}); });
+$('rake').addEventListener('change', function () { var on = $('rake').checked; $('rake').checked = !on; call('set_rake', { on: on }); });
 $('next-wall').addEventListener('click', function () { call('frame_next', {}); });
 $('continue').addEventListener('click', function () { call('continue', {}); });
 
@@ -323,7 +326,10 @@ $('hdr-btn').addEventListener('click', function () { showHeaderTable($('hdr-pane
 // ---------- called from Ruby ----------
 function load(state) {
   S = state;
-  $('title').textContent = state.wall.id + ' - ' + state.wall.type;
+  $('title').textContent = state.wall.id + ' - ' + state.wall.type + (state.rake ? '  (RAKE WALL)' : '');
+  $('rake').checked = !!state.rake;
+  $('rake').disabled = !state.rake_ok;
+  $('rake-why').textContent = state.rake_ok ? '' : ' - change it before the plates go in.';
   $('meta').textContent = state.wall.level + '  |  ' + state.wall.length_text + ' long  |  ' +
     state.wall.stud + ' @ ' + state.wall.spacing + '" O.C.  |  ' + state.wall.height_text + ' overall height' +
     '  |  hook end: ' + state.start_side.toUpperCase() + ' (as it lies on the table)  ' + (state.start_side === 'left' ? '<---0' : '0--->');

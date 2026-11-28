@@ -51,7 +51,14 @@ module DMACC
           if kw['type'] == sw['type'] then wall_pts += 1
           else notes << { 'area' => 'Walls', 'ok' => false, 'text' => "#{sw['id']}: wall type #{sw['type']}, key has #{kw['type']}." }
           end
-          if kw['height'] && sw['height']
+          if kw['rake'] || sw['rake']
+            wall_max += 1
+            if kw['rake'] && sw['rake'] && kw['rake'].zip(sw['rake']).all? { |a, b| (a - b).abs <= SIZE_TOL } then wall_pts += 1
+            else
+              fmt2 = ->(r) { r ? "rake #{r.map { |v| Framing.fmt_len(v) }.join(' to ')}" : 'level' }
+              notes << { 'area' => 'Walls', 'ok' => false, 'text' => "#{sw['id']}: #{fmt2.call(sw['rake'])}, key has #{fmt2.call(kw['rake'])}." }
+            end
+          elsif kw['height'] && sw['height']
             wall_max += 1
             if (kw['height'].to_f - sw['height'].to_f).abs <= SIZE_TOL then wall_pts += 1
             else notes << { 'area' => 'Walls', 'ok' => false, 'text' => "#{sw['id']}: plate height #{Framing.fmt_len(sw['height'].to_f)}, key has #{Framing.fmt_len(kw['height'].to_f)}." }

@@ -31,7 +31,9 @@ module DMACC
         'top_plates' => 2, 'length' => 120.0, 'openings' => []
       }.freeze
 
-      Member = Struct.new(:type, :nominal, :length, :x, :y, :z, :dx, :dy, :dz)
+      # poly (optional): the member's outline in the wall plane, [[x, z], ...] in wall coordinates,
+      # pushed dy through the wall from y. Rake walls use it for sloped tops and plumb-cut plates.
+      Member = Struct.new(:type, :nominal, :length, :x, :y, :z, :dx, :dy, :dz, :poly)
 
       # A slot is one framing member the student has to identify.
       #   id       stable key, e.g. "V:15.25:1.5", "HDR:W1"
@@ -115,7 +117,68 @@ module DMACC
       end
 
       def stud_length(w)
+        return [rake_stud_at(w, 0.0), rake_stud_at(w, w['length'].to_f - T)].min if rake?(w)
         w['height'].to_f - T * (1 + w['top_plates'].to_i)
+      end
+
+      # ---------------- rake walls (sloped top plate) ----------------
+      # w['rake'] = { 'h0' => height at the wall start, 'h1' => height at the wall end },
+      # floor to the top of the top plates, at each end. w['height'] holds the taller one.
+
+      def rake?(w)
+        w['rake'].is_a?(Hash) && w['rake']['h0'] && w['rake']['h1']
+      end
+
+      def rake_tan(w)
+        (w['rake']['h1'].to_f - w['rake']['h0'].to_f) / w['length'].to_f
+      end
+
+      def rake_sec(w)
+        Math.sqrt(1 + rake_tan(w)**2)
+      end
+
+      # top of the top plates at x
+      def top_at(w, x)
+        return w['height'].to_f unless rake?(w)
+        w['rake']['h0'].to_f + rake_tan(w) * x.to_f
+      end
+
+      # underside of the first top plate at x (where the studs stop)
+      def under_at(w, x)
+        return T + stud_length(w) unless rake?(w)
+        top_at(w, x) - w['top_plates'].to_i * T * rake_sec(w)
+      end
+
+      # long-point length of a full-height piece standing on the bottom plate, x0..x1
+      def rake_stud_at(w, x0, x1 = nil)
+        x1 ||= x0 + T
+        [under_at(w, x0), under_at(w, x1)].max - T
+      end
+
+      # the long side of a piece x0..x1 (where the slope is higher)
+      def rake_long_x(w, x0, x1)
+        rake_tan(w) >= 0 ? x1 : x0
+      end
+
+      # pitch, as rise in 12
+      def rake_pitch(w)
+        (rake_tan(w).abs * 12).round(2)
+      end
+
+      # top cut angle on the studs, degrees from square
+      def rake_angle(w)
+        (Math.atan(rake_tan(w).abs) * 180 / Math::PI).round(1)
+      end
+
+      # outline of a piece from x0 to x1 whose bottom and top follow straight lines
+      def quad(x0, x1, zb0, zb1, zt0, zt1)
+        [[x0, zb0], [x1, zb1], [x1, zt1], [x0, zt0]]
+      end
+
+      def poly_member(role, size, len, y, dy, pts)
+        xs = pts.map(&:first)
+        zs = pts.map(&:last)
+        Member.new(role, size, len, xs.min, y, zs.min, xs.max - xs.min, dy, zs.max - zs.min, pts)
       end
 
       def jack_count(o)
@@ -169,7 +232,13 @@ module DMACC
             errs << "#{name}: #{t['id']} tees into this wall right there - the opening can't go where the partition lands. Check the plans."
           end
           hd = header_dims(o, depth(w), table)
-          if hd && o['height'].to_f + hd['height'] > stud_top + 1e-3
+          if hd && rake?(w)
+            hx0 = o['x'].to_f - jc * T
+            hx1 = o['x'].to_f + o['width'].to_f + jc * T
+            if o['height'].to_f + hd['height'] > [under_at(w, hx0), under_at(w, hx1)].min + 1e-3
+              errs << "#{name}: head height + #{header_label(o)} header won't fit under the sloped top plate there."
+            end
+          elsif hd && o['height'].to_f + hd['height'] > stud_top + 1e-3
             errs << "#{name}: head height + #{header_label(o)} header won't fit under the top plate."
           end
           if o['type'] == 'Window'
@@ -241,9 +310,13 @@ module DMACC
         # Bottom plate: cut full length (door cutouts come out after framing)
         out << Slot.new('BP', :horizontal, nil, 0.0, 0.0, exp.call('Bottom Plate', size, len), 'Bottom plate',
                         nil, nil, [], 'plates', false)
+        rake = rake?(w)
+        full = ->(x, x1 = nil) { rake ? rake_stud_at(w, x, x1) : sl } # full-height piece at x
         w['top_plates'].to_i.times do |i|
           role = i.zero? ? 'Top Plate' : 'Double Top Plate'
-          out << Slot.new("TP:#{i + 1}", :horizontal, nil, 0.0, r(stud_top + i * T), exp.call(role, size, len), role,
+          plen = rake ? len * rake_sec(w) : len # a rake plate is cut along the slope
+          z = rake ? under_at(w, 0.0) + i * T * rake_sec(w) : stud_top + i * T
+          out << Slot.new("TP:#{i + 1}", :horizontal, nil, 0.0, r(z), exp.call(role, size, plen), role,
                           nil, nil, [], i.zero? ? 'plates' : 'dtp', false)
         end
 
@@ -263,8 +336,8 @@ module DMACC
           hdr_len = ow + 2 * jc * T
           hdr_x = ox - jc * T
 
-          kl = vslot.call(ox - (jc + 1) * T, T, :bottom, 'King Stud', sl, "#{mk} left king", mk, plates)
-          kr = vslot.call(ox + ow + jc * T, T, :bottom, 'King Stud', sl, "#{mk} right king", mk, plates)
+          kl = vslot.call(ox - (jc + 1) * T, T, :bottom, 'King Stud', full.call(ox - (jc + 1) * T), "#{mk} left king", mk, plates)
+          kr = vslot.call(ox + ow + jc * T, T, :bottom, 'King Stud', full.call(ox + ow + jc * T), "#{mk} right king", mk, plates)
           unit_ids.push(kl.id, kr.id)
           jacks = []
           prev_l = kl.id
@@ -296,10 +369,12 @@ module DMACC
           end
 
           # Cripples + header blocks: after the studs, on the crew's layout
-          if hd && stud_top - (oh + hd['height']) > 0.25
+          if hd
             clayout.each do |x|
               next unless x >= hdr_x - 1e-3 && x + T <= hdr_x + hdr_len + 1e-3
-              vslot.call(x, stud_top, :top, 'Cripple Stud', stud_top - oh - hd['height'],
+              top = rake ? T + full.call(x) : stud_top # long point on a rake wall
+              next unless top - (oh + hd['height']) > 0.25
+              vslot.call(x, top, :top, 'Cripple Stud', top - oh - hd['height'],
                          "#{mk} header block, #{where.call(x)}", mk, [hdr.id], 'cripples')
             end
           end
@@ -317,12 +392,12 @@ module DMACC
 
         # End studs + commons (+ corner posts, tee backing): after every opening unit
         cdeps = plates + unit_ids
-        vslot.call(0.0, T, :bottom, 'Common Stud', sl, 'Wall start (end stud)', nil, cdeps, 'commons')
-        vslot.call(len - T, T, :bottom, 'Common Stud', sl, 'Wall end (end stud)', nil, cdeps, 'commons')
+        vslot.call(0.0, T, :bottom, 'Common Stud', full.call(0.0), 'Wall start (end stud)', nil, cdeps, 'commons')
+        vslot.call(len - T, T, :bottom, 'Common Stud', full.call(len - T), 'Wall end (end stud)', nil, cdeps, 'commons')
         layout.each do |x|
           next if x < T || x + T > len - T
           next if blocked.any? { |a, b| x + T > a && x < b }
-          vslot.call(x, T, :bottom, 'Common Stud', sl, "Common stud, #{where.call(x)}", nil, cdeps, 'commons', true)
+          vslot.call(x, T, :bottom, 'Common Stud', full.call(x), "Common stud, #{where.call(x)}", nil, cdeps, 'commons', true)
         end
         (w['corner_need'] || {}).each do |en, need|
           next unless need['type'] == 'L'
@@ -352,9 +427,9 @@ module DMACC
       # other wall butts into, so that wall's drywall has something to nail to.
       def lpost_slot(wall, end_name, side, deps)
         w = DEFAULT_WALL.merge(wall)
-        sl = stud_length(w)
         width = ACTUAL[w['stud']]
         x = end_name == 'start' ? T : w['length'].to_f - T - width
+        sl = rake?(w) ? rake_stud_at(w, x, x + width) : stud_length(w)
         Slot.new("LPOST:#{end_name}", :post, :bottom, r(x), r(T),
                  { 'role' => 'Corner Stud', 'size' => w['stud'], 'length' => r(sl) },
                  "#{end_name == 'start' ? 'Wall start' : 'Wall end'} corner post (L)", nil, nil, deps, 'commons', false).tap do |s|
@@ -373,7 +448,7 @@ module DMACC
       # A slot for a common stud the student marked at x (left edge).
       def mark_slot(wall, x, deps)
         w = DEFAULT_WALL.merge(wall)
-        sl = stud_length(w)
+        sl = rake?(w) ? rake_stud_at(w, x) : stud_length(w)
         Slot.new("V:#{r(x)}:B#{r(T)}", :vertical, :bottom, r(x), r(T),
                  { 'role' => 'Common Stud', 'size' => w['stud'], 'length' => r(sl) },
                  "Common stud, your mark at #{fmt_len(x)}", nil, nil, deps, 'commons', true)
@@ -432,6 +507,9 @@ module DMACC
         role = entry['role']
         return [] if len <= 0
 
+        if rake?(w) && (m = rake_members(w, slot, entry, role, size, len, width))
+          return m
+        end
         case slot.kind
         when :backing
           # geometry worked out when the backing went in (ladder or channel)
@@ -482,6 +560,41 @@ module DMACC
         end
       end
 
+      # Rake wall pieces that follow the slope: studs/kings/cripples with sloped tops, posts,
+      # and the top plates (plumb-cut ends). nil = draw it the normal way.
+      def rake_members(w, slot, entry, role, size, len, width)
+        tn = rake_tan(w)
+        sec = rake_sec(w)
+        d = depth(w)
+        tops = lambda do |x0, x1, zb, long|
+          drop = (x1 - x0) * tn.abs
+          zl = long
+          zs = long - drop
+          tn >= 0 ? quad(x0, x1, zb, zb, zs, zl) : quad(x0, x1, zb, zb, zl, zs)
+        end
+        case slot.kind
+        when :vertical
+          if slot.anchor == :top
+            [poly_member(role, size, len, 0.0, width, tops.call(slot.x, slot.x + T, slot.z - len, slot.z))]
+          else
+            [poly_member(role, size, len, 0.0, width, tops.call(slot.x, slot.x + T, slot.z, slot.z + len))]
+          end
+        when :post
+          y = slot.anchor == :out ? 0.0 : d - T
+          wd = ACTUAL[size] || d
+          [poly_member(role, size, len, y, T, tops.call(slot.x, slot.x + wd, slot.z, slot.z + len))]
+        else
+          i = { 'TP:1' => 0, 'TP:2' => 1 }[slot.id] or return nil
+          zb = ->(x) { under_at(w, x) + i * T * sec }
+          spans = if slot.id == 'TP:2' && entry['segs'] then entry['segs']
+                  else plate_spans(w, entry, sec)
+                  end
+          spans.map do |a, b|
+            poly_member(role, size, (b - a) * sec, 0.0, width, quad(a, b, zb.call(a), zb.call(b), zb.call(a) + T * sec, zb.call(b) + T * sec))
+          end
+        end
+      end
+
       PLATE_IDS = %w[BP TP:1].freeze
       STOCK_MAX = 192.0 # longest plate stock (16')
 
@@ -492,8 +605,9 @@ module DMACC
       # Plate entry built from its pieces (laid from the layout end). 'full' once it reaches the wall end.
       def plate_entry(wall, role, pieces)
         total = pieces.sum { |pc| pc['length'].to_f }
+        need = wall['length'].to_f * (rake?(wall) && role != 'Bottom Plate' ? rake_sec(wall) : 1.0)
         { 'role' => role, 'size' => pieces.first['size'], 'length' => total, 'pieces' => pieces,
-          'full' => total >= wall['length'].to_f - 1.0 / 16 || wall['length'].to_f <= STOCK_MAX }
+          'full' => total >= need - 1.0 / 16 || need <= STOCK_MAX }
       end
 
       # Splice positions, measured from the layout end (the arrow).
@@ -505,13 +619,14 @@ module DMACC
       end
 
       # [a, b] spans along the wall (from the start) for each plate piece.
-      def plate_spans(wall, entry)
+      # sec: pieces cut along a slope (rake top plate) cover length / sec of the wall.
+      def plate_spans(wall, entry, sec = 1.0)
         len = wall['length'].to_f
         pcs = entry['pieces'] || [{ 'length' => entry['length'] }]
         acc = 0.0
         pcs.map do |pc|
           a = acc
-          acc += pc['length'].to_f
+          acc += pc['length'].to_f / sec
           from_end?(wall) ? [len - acc, len - a] : [a, acc]
         end
       end

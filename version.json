@@ -1,5 +1,5 @@
 {
-  "version": "0.22.0",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.22.0.rbz",
-  "notes": "Wall Legend: students fill in the wall types from the plans first (new first button on the Steps toolbar); Place Walls waits for it; graded against the key. Walls framed differently from the legend (stud spacing, plate height) are flagged until the student saves a reason; reasons go to Job Notes and the grade report. 12 in. O.C. option. Hook mark fixed and shorter, wall names moved off it, table shows the mark as text. Plate height row is one line. Clicking a top plate or a misfit stud also lights up Plate height. Walls redraw once after an update. Restart SketchUp for the new toolbar button."
+  "version": "0.23.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.23.0.rbz",
+  "notes": "Rake walls: 'This is a rake wall' checkbox in the Frame Wall form (asks first, before the plates). Plate height at the hook end and stop end from the plans; top plate cut along the slope; students enter the first stud (long point) and the common difference, and the model cuts every stud, king and header block to the slope. Optional top cut angle. Double plates follow the slope; walls meeting at different plate heights don't need a lap. Shop drawing draws the slope."
 }
