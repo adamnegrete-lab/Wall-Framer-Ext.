@@ -103,8 +103,7 @@ module DMACC
         return unless @hover
         w = @hover
         p = Builder.params_of(w)
-        other = Framing.from_end?(p) ? 'the wall start' : 'the wall end'
-        menu.add_item("#{p['id']}: pull stud layout from #{other}") do
+        menu.add_item("#{p['id']}: hook stud layout from the other end") do
           if (p['oc'] || (p['marks'] || []).any?) &&
              UI.messagebox("#{p['id']}'s studs are already laid out. Changing the layout end pulls the studs, cripples " \
                            'and header blocks. Go ahead?', MB_YESNO) != IDYES
