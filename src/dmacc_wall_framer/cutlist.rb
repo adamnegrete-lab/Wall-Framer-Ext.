@@ -7,7 +7,7 @@ module DMACC
     module CutList
       CORNERS = { 'single' => 'Single stud', 'L' => 'L-corner post' }.freeze
       BACKING = { 'flat_2x6' => 'Flat backer - one 2x6', 'flat_2x4' => 'Flat backer - two 2x4s', 'ladder' => 'Ladder blocking' }.freeze
-      OCS = %w[16 19.2 24].freeze
+      OCS = %w[12 16 19.2 24].freeze
       STUDS = 'Corners + stud layout'
 
       module_function
@@ -27,7 +27,7 @@ module DMACC
         slots ||= Builder.work_slots(p)
         rows = []
         add = ->(key, sec, label, input, ids, extra = {}) { rows << { 'key' => key, 'section' => sec, 'label' => label, 'input' => input, 'slots' => ids }.merge(extra) }
-        add.call('height', 'Plates', 'Plate height (floor to the top of the double top plate)', 'height', [])
+        add.call('height', 'Plates', 'Plate height', 'height', [])
         add.call('plate:BP', 'Plates', 'Bottom plate', 'lens', ['BP'], 'size' => true)
         add.call('plate:TP:1', 'Plates', 'Top plate', 'lens', ['TP:1'], 'size' => true)
         p['openings'].each do |o|
@@ -93,7 +93,7 @@ module DMACC
         if r['input'] == 'height'
           t = Project.wall_type(p['type'])
           th = t && t['height'].to_f
-          note = th && (p['height'].to_f - th).abs > 0.01 ? "Changed from the wall type (#{Framing.fmt_len(th)})." : 'From the wall type - change it if the plans show a different plate height.'
+          note = th && (p['height'].to_f - th).abs > 0.01 ? "Changed - the wall legend says #{Framing.fmt_len(th)}." : 'From the wall legend.'
           return { 'state' => 'placed', 'note' => note }
         end
         case r['input']
@@ -184,7 +184,7 @@ module DMACC
             l = Framing.parse_len(text)
             return "Couldn't read \"#{text}\". Try 92 5/8 or 7' 8-5/8\"." unless l && l > 0
           when 'oc'
-            return 'Pick 16, 19.2 or 24.' unless OCS.include?(text)
+            return 'Pick 12, 16, 19.2 or 24.' unless OCS.include?(text)
           when 'corner'
             return 'Pick a corner.' unless CORNERS.key?(text)
           when 'backing'

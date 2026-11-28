@@ -22,6 +22,7 @@
   .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
   .bar .spacer { flex: 1; }
   button.btn { font: inherit; padding: 6px 12px; border: 1px solid #888; background: #fff; border-radius: 4px; cursor: pointer; }
+  button.btn.small { padding: 2px 8px; font-size: 12px; }
   button.primary { background: #1d1d1d; color: #fff; border-color: #1d1d1d; }
   .summary { padding: 8px 10px; border-radius: 4px; margin: 6px 0 10px; }
   .summary.err { background: var(--errbg); color: var(--err); border: 1px solid #e6b8b4; }
@@ -181,6 +182,16 @@ function clInput(r) {
     if (opts) { for (var k in opts) { var o = el('option', { value: k, text: opts[k] }); if (k === r.value) o.selected = true; f.appendChild(o); } }
     else S.oc_opts.forEach(function (v) { var o = el('option', { value: v, text: v + '" O.C.' }); if (v === r.value) o.selected = true; f.appendChild(o); });
     f.addEventListener('change', send);
+  } else if (r.input === 'height') {
+    // one line: the plate height from the legend, and a Change button that opens the box
+    f = el('input', { 'data-key': r.key, value: r.value || '', 'aria-label': 'Plate height', style: 'display:none' });
+    var shown = el('strong', { text: r.value || '' });
+    var chg = el('button', { 'class': 'btn small', text: 'Change', onclick: function () { open(); } });
+    function open() { f.style.display = ''; shown.style.display = 'none'; chg.style.display = 'none'; f.focus(); if (f.select) f.select(); }
+    f.openBox = open;
+    f.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); f.dataset.sent = f.value; send(); } });
+    f.addEventListener('change', function () { if (f.dataset.sent !== f.value) { f.dataset.sent = f.value; send(); } });
+    return el('span', {}, [shown, el('span', { text: ' ' }), chg, f]);
   } else {
     f = el('input', { 'data-key': r.key, value: r.value || '', 'aria-label': r.label + ' cut length',
                       placeholder: r.input === 'lens' ? "16', 4'" : 'length' });
@@ -221,6 +232,7 @@ function renderCut(rows) {
       row.querySelector('.st').textContent = r.note || '';
       var f = row.querySelector('[data-key]');
       if (f !== document.activeElement) f.value = r.value || '';
+      if (r.input === 'height') { var sh = row.querySelector('strong'); if (sh) sh.textContent = r.value || ''; }
       var sz = row.querySelector('[data-size]'); if (sz && sz !== document.activeElement) sz.value = r.size_val;
     });
   }
@@ -248,11 +260,15 @@ function flagRows() {
     box.appendChild(sm);
   }
 }
+// key, or a list of keys: the first is the piece's own row, the rest set where it sits (they light up too)
 function gotoRow(key) {
-  var row = $('cl-' + key); if (!row) return;
-  document.querySelectorAll('.row.cl').forEach(function (x) { x.classList.toggle('hl', x === row); });
-  row.scrollIntoView({ block: 'center' });
-  var f = row.querySelector('[data-key]'); if (f) setTimeout(function () { f.focus(); if (f.select) f.select(); }, 30);
+  var keys = Array.isArray(key) ? key : [key];
+  var rows = keys.map(function (k) { return $('cl-' + k); }).filter(function (x) { return x; });
+  if (!rows.length) return;
+  document.querySelectorAll('.row.cl').forEach(function (x) { x.classList.toggle('hl', rows.indexOf(x) >= 0); });
+  rows[0].scrollIntoView({ block: 'center' });
+  rows.forEach(function (rw) { var hf = rw.querySelector('[data-key=height]'); if (hf && hf.openBox) hf.openBox(); });
+  var f = rows[0].querySelector('[data-key]'); if (f) setTimeout(function () { f.focus(); if (f.select) f.select(); }, 30);
 }
 function rowsUpdate(u) {
   if (!S) { sketchup.ready("{}"); return; }

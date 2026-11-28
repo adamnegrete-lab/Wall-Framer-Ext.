@@ -115,11 +115,36 @@ module DMACC
           notes << { 'area' => 'Framing', 'ok' => false, 'text' => "#{wid}: #{v['correct']} of #{v['total']} members correct." }
         end
 
+        # Wall legend - the wall types the student set up from the plans
+        lg_pts = 0
+        lg_max = 0
+        if key['wall_types'] && student['wall_types']
+          fmt = ->(v) { v.to_f == v.to_f.round ? v.to_f.round.to_s : v.to_f.to_s }
+          key['wall_types'].each do |kt|
+            st = student['wall_types'].find { |t| t['name'].to_s.strip.casecmp?(kt['name'].to_s.strip) }
+            lg_max += 6
+            unless st
+              notes << { 'area' => 'Wall legend', 'ok' => false, 'text' => "Missing wall type #{kt['name']}." }
+              next
+            end
+            bad = []
+            bad << "studs #{st['stud'] || 'blank'} (key #{kt['stud']})" unless st['stud'] == kt['stud']
+            bad << "spacing #{st['spacing'] ? fmt.call(st['spacing']) + '"' : 'blank'} (key #{fmt.call(kt['spacing'])}\")" unless (st['spacing'].to_f - kt['spacing'].to_f).abs < 0.01
+            bad << "plate height #{st['height'] ? Framing.fmt_len(st['height'].to_f) : 'blank'} (key #{Framing.fmt_len(kt['height'].to_f)})" unless (st['height'].to_f - kt['height'].to_f).abs <= SIZE_TOL
+            bad << "#{st['top_plates'] == 1 ? 'single' : 'double'} top plate (key #{kt['top_plates'] == 1 ? 'single' : 'double'})" unless st['top_plates'].to_i == kt['top_plates'].to_i
+            bad << "#{st['function']} (key #{kt['function']})" unless st['function'] == kt['function']
+            bad << "#{st['bearing'] ? 'bearing' : 'non-bearing'} (key #{kt['bearing'] ? 'bearing' : 'non-bearing'})" unless !!st['bearing'] == !!kt['bearing']
+            lg_pts += 6 - bad.size
+            notes << { 'area' => 'Wall legend', 'ok' => false, 'text' => "#{kt['name']}: #{bad.join('; ')}." } unless bad.empty?
+          end
+        end
+
         log = student['log'] || []
         tk = student['takeoff']
 
         {
           'sections' => [
+            { 'name' => 'Wall legend (wall types from the plans)', 'score' => lg_max.positive? ? pct(lg_pts, lg_max) : nil },
             { 'name' => 'Walls (location, level, type)', 'score' => pct(wall_pts, wall_max) },
             { 'name' => 'Openings (marks, RO sizes, location, headers)', 'score' => pct(op_pts, op_max) },
             { 'name' => 'Framing members', 'score' => pct(f_ok, f_tot) },

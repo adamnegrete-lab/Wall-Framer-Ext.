@@ -59,6 +59,20 @@ module DMACC
         done(g)
       end
 
+      # Student template: wall type names, exterior/interior and bearing stay; studs, spacing,
+      # plate height and plates go blank for students to fill in from the plans.
+      def clear_legend
+        return unless ok?
+        return UI.messagebox('Clear the legend before any walls are placed (the template should have no walls).') if Builder.all_walls.any?
+        return unless UI.messagebox('Blank out studs, spacing, plate height and top plates on every wall type? Students fill them in from the plans with the Wall Legend button.', MB_YESNO) == IDYES
+        Dialogs.operation('Instructor: Clear Wall Legend') do
+          Project.update do |d|
+            d['wall_types'] = d['wall_types'].map { |t| t.merge('stud' => nil, 'spacing' => nil, 'height' => nil, 'top_plates' => nil) }
+          end
+        end
+        Sketchup.status_text = 'Wall legend cleared - students fill it in first (Wall Legend button). Export your answer key from a filled-in copy.'
+      end
+
       # Everything framed on this wall comes out; its openings stay entered.
       def reset_wall
         return unless ok?

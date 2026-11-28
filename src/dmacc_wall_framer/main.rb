@@ -13,7 +13,11 @@ module DMACC
       def draw_wall
         d = Project.data
         levels = d['levels'].map { |l| l['name'] }
-        types = d['wall_types'].map { |t| t['name'] }
+        types = d['wall_types'].select { |t| Project.legend_complete?(t) }.map { |t| t['name'] }
+        if types.empty?
+          UI.messagebox('Fill in the Wall Legend first: the wall types from the plans (studs, spacing, plate height). It opens now.')
+          return Dialogs.open_legend
+        end
         @last_level = levels.first unless levels.include?(@last_level)
         @last_type = types.first unless types.include?(@last_type)
         res = UI.inputbox(['Level', 'Wall type'], [@last_level, @last_type],
@@ -37,6 +41,7 @@ module DMACC
         res = UI.inputbox(['Wall type'], [Builder.params_of(walls.first)['type']], [types.join('|')], 'Change Wall Type')
         return unless res
         type = Project.wall_type(res[0])
+        return UI.messagebox("#{res[0]} isn't filled in on the Wall Legend yet.") unless Project.legend_complete?(type)
         Dialogs.operation('Change Wall Type') do
           walls.each do |w|
             p = Builder.apply_type(Builder.params_of(w), type)
@@ -92,7 +97,7 @@ module DMACC
           r = Inspector.inspect_wall(p, p['entries'], level: 'fix', table: table, student_layout: Project.settings['student_layout'])
           framing[p['id']] = { 'correct' => r['correct'], 'total' => r['total'] }
         end
-        { 'walls' => walls.map { |w| Builder.snapshot_wall(w) }, 'framing' => framing,
+        { 'walls' => walls.map { |w| Builder.snapshot_wall(w) }, 'framing' => framing, 'wall_types' => d['wall_types'],
           'takeoff' => d['takeoff_score'] ? { 'score' => d['takeoff_score'] } : nil,
           'log' => d['log'], 'takeoff_log' => d['takeoff_log'] }
       end
@@ -104,8 +109,11 @@ module DMACC
         return UI.messagebox('No walls in this model.') if walls.empty?
         path = UI.savepanel('Save Answer Key', '', 'answer_key.json') or return
         path += '.json' unless path.downcase.end_with?('.json')
+        todo = Project.legend_todo
+        return UI.messagebox("Fill in the Wall Legend before exporting the key: #{todo.join(', ')}.") unless todo.empty?
         key = { 'format' => 'dmacc-wall-framer-key-1', 'created' => Time.now.strftime('%Y-%m-%d %H:%M'),
-                'model' => Sketchup.active_model.title, 'walls' => walls.map { |w| Builder.snapshot_wall(w) } }
+                'model' => Sketchup.active_model.title, 'walls' => walls.map { |w| Builder.snapshot_wall(w) },
+                'wall_types' => Project.data['wall_types'] }
         File.write(path, JSON.pretty_generate(key))
         UI.messagebox("Answer key saved (#{walls.size} walls):\n#{path}\n\nKeep this file off student computers.")
       end
@@ -156,6 +164,7 @@ module DMACC
           <p>Walls matched: #{res['walls_matched']} of #{res['walls_in_key']}. Inspections requested: #{res['inspections']}. Takeoff checks: #{res['takeoff_checks']}.</p>
           <h2>Inspector catches</h2>#{catches_html}
           <h2>Differences from the key</h2>#{notes}
+          <h2>Walls framed differently from the wall legend</h2>#{legend_diffs_html}
           <h2>Double top plate interlock</h2>#{interlock_html}
           <h2>Student field notes</h2>#{field_notes_html}
           <h2>Inspection history (last 40)</h2><ul>#{log.empty? ? '<li>None</li>' : log}</ul>
@@ -186,6 +195,16 @@ module DMACC
         head + '<ul>' + cs.sort_by { |c| [c['wall'], c['label'].to_s] }.map do |c|
           "<li>#{h(c['wall'])} #{h(c['label'])}: #{h(c['message'])}#{c['times'].to_i > 1 ? " (caught #{c['times']} times)" : ''}</li>"
         end.join + '</ul>'
+      end
+
+      def legend_diffs_html
+        rows = Builder.all_walls.flat_map do |w|
+          p = Builder.params_of(w)
+          Builder.legend_diffs(p).map do |_k, text, why|
+            "<li>#{h(p['id'])} (#{h(p['type'])}): #{h(text)} - " + (why.to_s.strip.empty? ? '<strong>no reason given</strong>' : "reason: #{h(why)}") + '</li>'
+          end
+        end
+        rows.empty? ? '<p>None - every wall matches its legend entry.</p>' : "<ul>#{rows.join}</ul>"
       end
 
       def field_notes_html
@@ -229,6 +248,7 @@ module DMACC
 
       def corners_tool
         Builder.close_edits
+        Builder.redraw_if_new
         return UI.messagebox('Place some walls first.') if Builder.all_walls.empty?
         Sketchup.active_model.select_tool(CornerTool.new)
       end
@@ -280,10 +300,23 @@ module DMACC
 
     end
 
+    # A model opened (or SketchUp started) on a newer version: redraw its walls once.
+    class OpenObserver < Sketchup::AppObserver
+      def onOpenModel(_model)
+        UI.start_timer(0.5, false) { Builder.redraw_if_new }
+      end
+    end
+    unless file_loaded?('dmacc_wf_open_obs')
+      Sketchup.add_observer(OpenObserver.new) if Sketchup.respond_to?(:add_observer)
+      UI.start_timer(1.0, false) { Builder.redraw_if_new }
+      file_loaded('dmacc_wf_open_obs')
+    end
+
     # ---------- menus ----------
     @old_session = file_loaded?(__FILE__) if @old_session.nil? # SketchUp started on an older version (Reload After Update)
     unless file_loaded?(__FILE__)
       menu = UI.menu('Extensions').add_submenu('Wall Framer')
+      menu.add_item('Wall Legend...') { Dialogs.open_legend }
       menu.add_item('Project Setup...') { Dialogs.open_setup }
       menu.add_item('Framing Panel') { Dialogs.open_yard }
       menu.add_item('Demo Tool (pull pieces)') { demo_tool }
@@ -296,6 +329,7 @@ module DMACC
       inst.add_item("Fill This Wall's Cut List (right answers)") { Instructor.fill_wall }
       inst.add_item('Frame Every Wall on This Floor') { Instructor.frame_floor }
       inst.add_item('Reset This Wall') { Instructor.reset_wall }
+      inst.add_item('Clear the Wall Legend (student template)') { Instructor.clear_legend }
       inst.add_separator
       inst.add_item('Export Answer Key...') { export_key }
       inst.add_item('Grade This Model Against Key...') { grade_against_key }
@@ -364,12 +398,14 @@ module DMACC
       tb
     end
 
-    unless file_loaded?('dmacc_wf_toolbars_v4')
+    # v5 adds the Wall Legend button; a session that already built v4 picks it up on restart
+    unless file_loaded?('dmacc_wf_toolbars_v4') || file_loaded?('dmacc_wf_toolbars_v5')
       # retire the one-toolbar layout from before 0.20
       %w[Wall\ Framer Wall\ Framer\ Tools Wall\ Framer\ Steps].each do |old|
         UI.toolbar(old).hide if UI.respond_to?(:toolbar_names) && UI.toolbar_names.include?(old)
       end
       make_toolbar('Wall Framer - Steps', [
+        ['Wall Legend - wall types from the plans (do this first)', 'legend', proc { Dialogs.open_legend }],
         ['Place Walls (plan view) - outside walls counterclockwise', 'wall', proc { draw_wall }],
         ['Corners - which walls run through (plan view)', 'corners', proc { corners_tool }],
         ['Frame - click a wall to frame it on the table', 'frame', proc { frame_tool }],
@@ -385,7 +421,7 @@ module DMACC
         ['Shop Drawing', 'shop', proc { shop_tool }],
         ['Takeoff', 'takeoff', proc { Dialogs.open_takeoff }]
       ])
-      file_loaded('dmacc_wf_toolbars_v4')
+      file_loaded('dmacc_wf_toolbars_v5')
     end
   end
 end

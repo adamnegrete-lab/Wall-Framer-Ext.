@@ -93,6 +93,15 @@ module DMACC
           data['wall_types'].find { |t| t['name'] == name }
         end
 
+        # A wall type the students filled in from the plans' wall legend (or the instructor did).
+        def legend_complete?(t)
+          !!(t && t['stud'] && t['spacing'].to_f.positive? && t['height'].to_f.positive? && t['top_plates'].to_i.positive?)
+        end
+
+        def legend_todo
+          data['wall_types'].reject { |t| legend_complete?(t) }.map { |t| t['name'] }
+        end
+
         # ----- instructor lock -----
 
         def locked?

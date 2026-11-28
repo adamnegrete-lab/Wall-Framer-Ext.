@@ -62,7 +62,16 @@ chk(Builder.stage(Builder.params_of(s_w)) == 'commons', 'redo pulls the studs ba
 chk((Builder.params_of(s_w)['cutlist'] || {}).keys.none? { |k| k.start_with?('corner:') || k == 'oc' }, 'redo empties the stud rows')
 studs.(s_w, 'L', 'L', '24')
 Dialogs.inspect_group(s_w); ins = Builder.params_of(s_w)['last_inspection']; ins['issues'].reject! { |i| i['slot_id'] == 'TP:2' }
-chk(ins['issues'].size == 1 && ins['issues'][0]['message'].include?('24" O.C. - this wall type is 16" O.C.'), "wrong O.C. flagged once: #{ins['issues'].map { |i| i['message'] }}")
+chk(ins['issues'].size == 1 && ins['issues'][0]['slot_id'] == 'LEGEND:spacing' && ins['issues'][0]['message'].include?('24" O.C. on a 16" O.C. wall type'), "different O.C. flagged once, to explain: #{ins['issues'].map { |i| i['message'] }}")
+# the student explains it (plans call for 24 here): passes, and it's in the notes + grade report
+Dialogs.open_yard; yd = UI::HtmlDialog.all.reverse.find { |d| d.file.to_s.end_with?('yard.html') }
+Dialogs.focus_wall(Builder.params_of(s_w)['id'])
+yd.fire('explain', { 'kind' => 'LEGEND:spacing', 'text' => '24 O.C. per plan note 3' })
+Dialogs.inspect_group(s_w); ins = Builder.params_of(s_w)['last_inspection']; ins['issues'].reject! { |i| i['slot_id'] == 'TP:2' }
+chk(ins['issues'].empty? && ins['total'] - ins['correct'] == 1, "explained 24 O.C. passes (all but the double plate), checked at 24: #{ins['summary']}")
+chk(Project.data['student_notes'].last['text'].include?('24 O.C. per plan note 3'), 'reason saved to the field notes')
+chk(DMACC::WallFramer.legend_diffs_html.include?('reason: 24 O.C. per plan note 3'), 'grade report lists it with the reason')
+yd.fire('explain', { 'kind' => 'LEGEND:spacing', 'text' => '' })
 # all right: just change the spacing row
 fd.fire('set_row', { 'key' => 'oc', 'v' => '16' })
 Dialogs.inspect_group(s_w); ins = Builder.params_of(s_w)['last_inspection']; ins['issues'].reject! { |i| i['slot_id'] == 'TP:2' }; puts '   ' + ins['summary']

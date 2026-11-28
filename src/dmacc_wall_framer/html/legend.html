@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wall Legend</title>
+<style>
+  :root { --ink:#1d1d1d; --mute:#666; --line:#ccc; --bg:#f6f6f4; --err:#b3261e; --errbg:#fdecea; --ok:#1b6e2d; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); margin: 0; }
+  header { padding: 10px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; }
+  main { padding: 6px 14px 70px; }
+  .note { color: var(--mute); font-size: 13px; margin: 6px 0 10px; }
+  .row { display: grid; gap: 6px; align-items: center; padding: 5px 2px; border-bottom: 1px solid #eee;
+         grid-template-columns: 1fr 104px 112px 84px 92px 124px 78px 96px 26px; }
+  .head { font-weight: 600; color: var(--mute); font-size: 12px; border-bottom: 1px solid var(--line); }
+  select, input { font: inherit; padding: 3px 5px; border: 1px solid #aaa; border-radius: 3px; width: 100%; }
+  .st { font-size: 12px; }
+  .st.ok { color: var(--ok); }
+  .st.todo { color: var(--err); }
+  .icon { cursor: pointer; border: none; background: none; font-size: 14px; }
+  button.btn { font: inherit; padding: 6px 12px; border: 1px solid #888; background: #fff; border-radius: 4px; cursor: pointer; }
+  button.primary { background: #1d1d1d; color: #fff; border-color: #1d1d1d; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
+  .bar .spacer { flex: 1; }
+  .err { background: var(--errbg); color: var(--err); padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<header><h1>Wall Legend - set up the wall types from the plans</h1></header>
+<main>
+  <p class="note">Before you place any walls: find the wall legend on the plans (often on the floor plan sheet or the wall sections)
+    and fill in one row for every wall type it shows. The inspector checks every wall against this legend, so get it right here -
+    a wall framed differently from its legend gets flagged and needs a reason.</p>
+  <p class="note"><strong>Plate height</strong> is floor to the top of the double top plate (with 92-5/8" precut studs and three plates, that's 8' 1-1/8").
+    <strong>Bearing</strong> walls carry a floor or roof and get real headers; non-bearing walls get flat headers.</p>
+  <div id="errors"></div>
+  <div class="row head"><div>Type name (as on the plans)</div><div>Exterior / interior</div><div>Bearing</div><div>Studs</div><div>Spacing</div><div>Plate height</div><div>Top plates</div><div></div><div></div></div>
+  <div id="types"></div>
+  <p><button class="btn" id="add">+ Add wall type</button></p>
+</main>
+<div class="bar">
+  <span id="status" class="note"></span>
+  <span class="spacer"></span>
+  <button class="btn primary" id="save">Save legend</button>
+  <button class="btn" id="close">Close</button>
+</div>
+<script>
+var S = null;
+function $(id) { return document.getElementById(id); }
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var k in (attrs || {})) {
+    if (k === 'text') e.textContent = attrs[k];
+    else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
+    else e.setAttribute(k, attrs[k]);
+  }
+  (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+  return e;
+}
+function options(sel, list, value) {
+  list.forEach(function (v) {
+    var val = Array.isArray(v) ? v[0] : v, txt = Array.isArray(v) ? v[1] : v;
+    var o = el('option', { value: val, text: txt }); if (String(val) === String(value)) o.selected = true; sel.appendChild(o);
+  });
+  return sel;
+}
+function call(n, p) { $('status').textContent = 'Working...'; sketchup[n](JSON.stringify(p || {})); }
+function row(t) {
+  var r = el('div', { 'class': 'row' });
+  r.appendChild(el('input', { 'data-k': 'name', value: t.name || '', 'aria-label': 'Type name', placeholder: 'EXT 2x6' }));
+  r.appendChild(el('input', { 'data-k': 'orig', type: 'hidden', value: t.name || '' }));
+  r.appendChild(options(el('select', { 'data-k': 'function', 'aria-label': 'Exterior or interior' }), ['Exterior', 'Interior'], t['function'] || 'Exterior'));
+  r.appendChild(options(el('select', { 'data-k': 'bearing', 'aria-label': 'Bearing' }), [['true', 'Bearing'], ['false', 'Non-bearing']], String(!!t.bearing)));
+  r.appendChild(options(el('select', { 'data-k': 'stud', 'aria-label': 'Studs' }), [['', '-- pick --'], '2x4', '2x6'], t.stud || ''));
+  r.appendChild(options(el('select', { 'data-k': 'spacing', 'aria-label': 'Stud spacing' }), [['', '-- pick --'], ['12', '12" O.C.'], ['16', '16" O.C.'], ['19.2', '19.2" O.C.'], ['24', '24" O.C.']], t.spacing ? String(t.spacing) : ''));
+  r.appendChild(el('input', { 'data-k': 'height_text', value: t.height_text || '', 'aria-label': 'Plate height', placeholder: "8' 1-1/8\"" }));
+  r.appendChild(options(el('select', { 'data-k': 'top_plates', 'aria-label': 'Top plates' }), [['', '--'], ['1', 'Single'], ['2', 'Double']], t.top_plates ? String(t.top_plates) : ''));
+  var done = t.stud && t.spacing && t.height_text && t.top_plates;
+  r.appendChild(el('span', { 'class': 'st ' + (done ? 'ok' : 'todo'), text: t.used ? (done ? '✓ ' + t.used + ' wall' + (t.used === 1 ? '' : 's') : 'fill in') : (done ? '✓ set' : 'fill in') }));
+  r.appendChild(t.used ? el('span') : el('button', { 'class': 'icon', title: 'Remove this type', text: '✕', onclick: function () { r.remove(); } }));
+  return r;
+}
+function read() {
+  var out = [];
+  document.querySelectorAll('#types .row').forEach(function (r) {
+    var o = {}; r.querySelectorAll('[data-k]').forEach(function (f) { o[f.dataset.k] = f.value; }); out.push(o);
+  });
+  return out;
+}
+function load(state) {
+  S = state;
+  $('types').innerHTML = '';
+  state.wall_types.forEach(function (t) { $('types').appendChild(row(t)); });
+  showErrors([]);
+  $('status').textContent = state.complete ? 'Every wall type is filled in.' : 'Fill in every row from the plans, then Save legend.';
+}
+function showErrors(errs) {
+  $('errors').innerHTML = '';
+  if (errs && errs.length) $('errors').appendChild(el('div', { 'class': 'err' }, errs.map(function (e) { return el('div', { text: e }); })));
+  $('status').textContent = errs && errs.length ? 'Not saved - fix the rows above.' : $('status').textContent;
+}
+function setStatus(t) { $('status').textContent = t || ''; }
+$('add').onclick = function () { $('types').appendChild(row({})); };
+$('save').onclick = function () { call('save_legend', { wall_types: read() }); };
+$('close').onclick = function () { sketchup.close(''); };
+sketchup.ready('');
+</script>
+</body>
+</html>

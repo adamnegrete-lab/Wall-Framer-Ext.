@@ -65,7 +65,7 @@ fd.fire('set_row', { 'key' => 'height', 'v' => "9' 1-1/8\"" })
 q = Builder.params_of(w2)
 tp = Builder.work_slots(q).find { |x| x.id == 'TP:1' }
 chk((q['height'] - 109.125).abs < 0.01 && q['height_custom'] && (Framing.stud_length(q) - (109.125 - 4.5)).abs < 0.01, "plate height 9' 1-1/8\": studs now #{Framing.fmt_len(Framing.stud_length(q))}")
-chk(fd.last('rowsUpdate')['rows'].find { |r| r['key'] == 'height' }['note'].include?('Changed from the wall type'), 'row says it was changed from the wall type')
+chk(fd.last('rowsUpdate')['rows'].find { |r| r['key'] == 'height' }['note'].include?('Changed - the wall legend says'), 'row says it was changed from the wall type')
 Builder.sync_type(Project.wall_type(q['type']))
 chk((Builder.params_of(w2)['height'] - 109.125).abs < 0.01, 'editing the wall type keeps this wall\'s plate height')
 r = CutList.rows(Builder.params_of(w2)).find { |x| x['key'] == 'common' }

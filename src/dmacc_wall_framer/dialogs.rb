@@ -310,7 +310,7 @@ module DMACC
           res = nil
           operation("Inspect #{level}") { res = ws.map { |w| inspect_group(w) } }
           return 'Inspection could not run.' unless res
-          bad = res.select { |r| r['correct'] != r['total'] }
+          bad = res.select { |r| r['correct'] != r['total'] || r['issues'].any? }
           laps = lap_problems(level)
           if bad.empty? && laps.empty?
             "#{level} passed inspection - every wall."
@@ -475,6 +475,7 @@ module DMACC
         # ---------------- framing panel ----------------
 
         def open_yard
+          Builder.redraw_if_new
           if @yard&.visible?
             send_yard
             @yard.bring_to_front
@@ -493,6 +494,26 @@ module DMACC
           d.add_action_callback('notes_seen') do |_c, _a|
             Project.update { |dd| dd['notes_seen_at'] = Time.now.to_f }
             send_yard
+          end
+          # A wall that's different from the wall legend, on purpose: the student's reason.
+          d.add_action_callback('explain') do |_c, a|
+            data = JSON.parse(a)
+            g = focus_group or next
+            kind = data['kind'].to_s.sub('LEGEND:', '')
+            txt = data['text'].to_s.strip
+            id = Builder.params_of(g)['id']
+            operation('Explain') do
+              p = Builder.params_of(g)
+              p['explain'] ||= {}
+              txt.empty? ? p['explain'].delete(kind) : p['explain'][kind] = txt
+              Builder.set_params(g, p)
+              unless txt.empty?
+                what = kind == 'spacing' ? 'stud spacing' : 'plate height'
+                Project.update { |dd| (dd['student_notes'] ||= []) << { 'text' => "#{id} #{what} differs from the wall legend: #{txt}", 'at' => Time.now.to_f } }
+              end
+            end
+            send_yard
+            js(@yard, 'setStatus', txt.empty? ? 'Reason removed.' : "Reason saved for #{id}. Request inspection again.") rescue nil
           end
           d.add_action_callback('add_my_note') do |_c, a|
             txt = JSON.parse(a)['text'].to_s.strip
@@ -582,6 +603,7 @@ module DMACC
         end
 
         def activate_tool
+          Builder.redraw_if_new
           @tool = GuidedTool.new unless @tool.instance_of?(GuidedTool)
           Sketchup.active_model.select_tool(@tool)
         end
@@ -674,6 +696,76 @@ module DMACC
         end
 
         # ---------------- project setup ----------------
+
+        # ---------------- wall legend (students fill it in from the plans) ----------------
+
+        def open_legend
+          if @legend&.visible?
+            send_legend
+            @legend.bring_to_front
+            return
+          end
+          @legend = make('Wall Framer - Wall Legend', 'legend.html', 980, 520, 'legend')
+          d = @legend
+          d.add_action_callback('ready') { |_c, _a| send_legend }
+          d.add_action_callback('close') { |_c, _a| d.close }
+          d.add_action_callback('save_legend') { |_c, a| save_legend(JSON.parse(a)) }
+          d.show
+        end
+
+        def send_legend
+          return unless @legend
+          used = Builder.all_walls.map { |w| Builder.params_of(w)['type'] }.tally
+          js(@legend, 'load', 'wall_types' => Project.data['wall_types'].map { |t|
+            t.merge('height_text' => t['height'] ? len_text(t['height']) : '', 'used' => used[t['name']] || 0)
+          }, 'complete' => Project.legend_todo.empty?)
+        end
+
+        def save_legend(data)
+          errs = []
+          used = Builder.all_walls.map { |w| Builder.params_of(w)['type'] }.uniq
+          types = data['wall_types'].map do |t|
+            name = t['name'].to_s.strip
+            errs << 'Every wall type needs a name (as the plans call it).' if name.empty?
+            h = t['height_text'].to_s.strip.empty? ? nil : Framing.parse_len(t['height_text'])
+            errs << "#{name}: couldn't read the plate height \"#{t['height_text']}\"." if !t['height_text'].to_s.strip.empty? && h.nil?
+            errs << "#{name}: a plate height of #{t['height_text']} isn't a wall - floor to the top of the double top plate, like 8' 1-1/8\"." if h && !h.between?(48, 240)
+            ty = { 'name' => name, 'orig' => t['orig'].to_s, 'function' => t['function'] == 'Interior' ? 'Interior' : 'Exterior',
+                   'bearing' => t['bearing'] == 'true', 'stud' => %w[2x4 2x6].include?(t['stud']) ? t['stud'] : nil,
+                   'spacing' => t['spacing'].to_f.positive? ? t['spacing'].to_f : nil, 'height' => h,
+                   'top_plates' => t['top_plates'].to_i.positive? ? t['top_plates'].to_i : nil }
+            ty
+          end
+          errs << 'Need at least one wall type.' if types.empty?
+          errs << 'Wall type names must be unique.' if types.map { |t| t['name'] }.uniq.size != types.size
+          types.each do |t|
+            was = t['orig'].empty? ? t['name'] : t['orig']
+            next unless used.include?(was)
+            errs << "#{t['name']} has walls placed with it - fill in every column." unless Project.legend_complete?(t)
+          end
+          kept = types.map { |t| t['orig'].empty? ? t['name'] : t['orig'] }
+          (used - kept).each { |t| errs << "#{t} has walls placed with it - it can't come off the legend." }
+          return js(@legend, 'showErrors', errs.uniq) unless errs.empty?
+
+          operation('Wall Legend') do
+            Project.update { |d| d['wall_types'] = types.map { |t| t.reject { |k, _| k == 'orig' } } }
+            Builder.all_walls.each do |w|
+              p = Builder.params_of(w)
+              ty = types.find { |t| (t['orig'].empty? ? t['name'] : t['orig']) == p['type'] } or next
+              before = p.slice('stud', 'spacing', 'height', 'top_plates', 'function', 'bearing', 'type')
+              p['type'] = ty['name'] # renamed: keep this wall's own plate height
+              Builder.apply_type(p, ty.reject { |k, _| k == 'orig' })
+              next if p.slice(*before.keys) == before
+              Builder.set_params(w, p)
+              Builder.rebuild(w)
+            end
+          end
+          send_legend
+          todo = Project.legend_todo
+          js(@legend, 'setStatus', todo.empty? ? 'Legend saved. Every wall type is filled in.' : "Saved. Still to fill in: #{todo.join(', ')}.")
+          send_frame if @frame&.visible?
+          refresh_yard
+        end
 
         def open_setup
           if @setup&.visible?

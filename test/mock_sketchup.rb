@@ -329,3 +329,6 @@ if ENV['DUMP_JS']
     File.write(ENV['DUMP_JS'], JSON.generate(out))
   end
 end
+module Sketchup
+  class AppObserver; end unless const_defined?(:AppObserver)
+end

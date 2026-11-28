@@ -58,7 +58,23 @@ module DMACC
       end
 
       # Returns { 'wall_id', 'total', 'correct', 'blank', 'issues' => [Issue], 'summary' }
+      # What the wall legend (the wall type) says for this wall, or nil outside SketchUp.
+      def legend_for(wall)
+        return nil unless defined?(Project) && Project.respond_to?(:wall_type)
+        Project.wall_type(wall['type'])
+      rescue StandardError
+        nil
+      end
+
+      def explained?(wall, kind)
+        !((wall['explain'] || {})[kind]).to_s.strip.empty?
+      end
+
       def inspect_wall(wall, entries, level: 'coach', table: Framing::DEFAULT_HEADER_TABLE, student_layout: false)
+        # a stud spacing the student explained (the plans call for it on this wall) is checked as laid out
+        if wall['oc'].to_f.positive? && (wall['oc'].to_f - wall['spacing'].to_f).abs > 0.01 && explained?(wall, 'spacing')
+          wall = wall.merge('spacing' => wall['oc'].to_f)
+        end
         slots = Framing.slots(wall, table)
         entries ||= {}
         issues = []
@@ -167,9 +183,17 @@ module DMACC
           lay = issues.select { |i| i.fields == ['layout'] }
           issues -= lay
           fmt = ->(v) { v == v.round ? v.round.to_s : v.to_s }
-          issues << Issue.new('LAYOUT', 'Stud layout', ['layout'],
-                              "Studs are laid out at #{fmt.call(oc)}\" O.C. - this wall type is #{fmt.call(wall['spacing'].to_f)}\" O.C.",
-                              'Check the wall legend on the plans for the stud spacing, then fix the Stud spacing row in the Frame Wall form.', nil)
+          issues << Issue.new('LEGEND:spacing', 'Stud spacing', ['explain'],
+                              "Different from the wall legend: studs at #{fmt.call(oc)}\" O.C. on a #{fmt.call(wall['spacing'].to_f)}\" O.C. wall type.",
+                              'Do the plans call for it on this wall? Then explain why in the Framing Panel (This Wall). ' \
+                              "If not, fix the Stud spacing row in the Frame Wall form.", nil)
+        end
+        # Plate height different from the legend: fine with a reason, otherwise flagged
+        if (lg = legend_for(wall)) && lg['height'] && (wall['height'].to_f - lg['height'].to_f).abs > 0.01 && !explained?(wall, 'height')
+          issues << Issue.new('LEGEND:height', 'Plate height', ['explain'],
+                              "Different from the wall legend: plate height #{Framing.fmt_len(wall['height'].to_f)}, the legend says #{Framing.fmt_len(lg['height'].to_f)}.",
+                              'Do the plans call for it on this wall (a shed high wall, a taller room)? Then explain why in the Framing Panel (This Wall). ' \
+                              'If not, set the Plate height row back.', nil)
         end
 
         # Plate splices have to land centered on a stud

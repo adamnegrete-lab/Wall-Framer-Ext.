@@ -42,6 +42,37 @@ module DMACC
         group.locked = true if group.respond_to?(:locked=)
       end
 
+      # After an update: redraw every wall once, so marks and labels from an older version
+      # (like the 0.20 arrows) don't hang around on walls nobody has touched since.
+      def redraw_if_new
+        m = Sketchup.active_model or return
+        ws = all_walls
+        return if ws.empty? || Project.data['drawn_with'] == VERSION
+        m.start_operation('Wall Framer: redraw for this version', true)
+        ws.each { |w| rebuild(w) }
+        clear_stray_ghosts
+        Project.update { |d| d['drawn_with'] = VERSION }
+        m.commit_operation
+      rescue StandardError => e
+        m.abort_operation rescue nil
+        puts "Wall Framer redraw: #{e.message}"
+      end
+
+      # Where a wall is framed differently from its wall legend entry: [[kind, text, reason]]
+      def legend_diffs(p)
+        t = Project.wall_type(p['type']) or return []
+        out = []
+        fmt = ->(v) { v == v.round ? v.round.to_s : v.to_s }
+        oc = p['oc'].to_f
+        if oc.positive? && (oc - t['spacing'].to_f).abs > 0.01
+          out << ['spacing', "studs at #{fmt.call(oc)}\" O.C. (legend #{fmt.call(t['spacing'].to_f)}\")", (p['explain'] || {})['spacing']]
+        end
+        if t['height'] && (p['height'].to_f - t['height'].to_f).abs > 0.01
+          out << ['height', "plate height #{Framing.fmt_len(p['height'].to_f)} (legend #{Framing.fmt_len(t['height'].to_f)})", (p['explain'] || {})['height']]
+        end
+        out
+      end
+
       # ---------- framing table: frame it flat beside the house, then stand it up ----------
 
       # Where the wall belongs (its chalk line). A wall out on the framing table keeps its
@@ -273,7 +304,7 @@ module DMACC
         model = Sketchup.active_model
         level = Project.level(level_name)
         type = Project.wall_type(type_name)
-        return nil unless level && type
+        return nil unless level && Project.legend_complete?(type)
         elev = level['elev'].to_f
         a = Geom::Point3d.new(pt1.x, pt1.y, elev)
         b = Geom::Point3d.new(pt2.x, pt2.y, elev)
@@ -1279,11 +1310,17 @@ module DMACC
       end
 
       # The wall's ID floating above the middle of the wall (its own tag, so it can be hidden).
-      # On the framing table it sits below the bottom plate, out of the way of the marks.
+      # Standing: just outside the wall line, so it clears the hook mark on the plate.
+      # On the framing table: below the bottom plate, under the hook mark as text.
       def add_wall_label(model, ents, params)
-        z = params['home'] ? -14.0 : params['height'].to_f + 12
-        txt = params['home'] ? "#{params['id']} on the framing table" : params['id'].to_s
-        t = ents.add_text(txt, Geom::Point3d.new(params['length'].to_f / 2.0, Framing.depth(params) / 2.0, z))
+        if params['home']
+          pt = Geom::Point3d.new(params['length'].to_f / 2.0, Framing.depth(params) / 2.0, -14.0)
+          txt = "#{hook_text(params)}\n#{params['id']} on the framing table"
+        else
+          pt = Geom::Point3d.new(params['length'].to_f / 2.0, -14.0, params['height'].to_f + 6)
+          txt = params['id'].to_s
+        end
+        t = ents.add_text(txt, pt)
         return unless t
         t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
         t.set_attribute(DICT, 'wall_label', true) if t.respond_to?(:set_attribute)
@@ -1291,37 +1328,36 @@ module DMACC
 
       # The plate mark crews draw:  0------->  in the middle of the plate. The tape hooks on
       # the arrow end (hook end); 0 is the stop end. Drawn on the top face of the top plate
-      # (seen in plan view) and on the front edge of both plates once they're in (seen on
-      # the table). Real edges, so they show in every view.
-      def add_hook_marks(model, ents, params, entries)
+      # for plan view. On the framing table the plates' 1-1/2" edges are too thin to read a
+      # drawn mark, so the table gets a text label instead (add_wall_label).
+      def add_hook_marks(model, ents, params, _entries)
+        return if params['home']
         len = params['length'].to_f
         d = Framing.depth(params)
         h = params['height'].to_f
         tg = tag(model, TAG_MARKS)
         hook_at_start = !Framing.from_end?(params)
-        span = [[len * 0.4, 48.0].min, 8.0].max
+        span = [[len * 0.4, 24.0].min, 8.0].max
         a = len / 2.0 - span / 2.0
         b = len / 2.0 + span / 2.0
         hook, stop = hook_at_start ? [a, b] : [b, a]
         dir = hook_at_start ? -1.0 : 1.0 # toward the hook end
-        # pt(u, v): u along the wall, v across the face; face picks the plane
-        mark = lambda do |pt, size|
-          line = ->(p1, p2) { (e = ents.add_line(pt.call(*p1), pt.call(*p2))) && e.respond_to?(:layer=) && (e.layer = tg) }
-          r = size * 0.32
-          line.call([stop - dir * r, 0], [hook, 0])                                  # shaft
-          line.call([hook, 0], [hook - dir * size * 0.6, size * 0.32])               # arrowhead
-          line.call([hook, 0], [hook - dir * size * 0.6, -size * 0.32])
-          c = stop                                                                    # the 0
-          pts = (0..16).map { |i| an = Math::PI * 2 * i / 16; [c + r * Math.cos(an), r * Math.sin(an)] }
-          pts.each_cons(2) { |p1, p2| line.call(p1, p2) }
-        end
-        # top face of the top plate (plan view, and the corner step)
-        mark.call(->(u, v) { Geom::Point3d.new(u, d / 2.0 + v, h + 0.05) }, [d * 0.8, 4.5].min)
-        # front edge (outside face) of each plate that's in
-        { 'BP' => Framing::T / 2.0, 'TP:1' => h - Framing::T * 1.5 }.each do |sid, zc|
-          next unless Inspector.complete?(entries[sid])
-          mark.call(->(u, v) { Geom::Point3d.new(u, -0.05, zc + v) }, Framing::T * 0.9)
-        end
+        size = [d * 0.8, 4.5].min
+        r = size * 0.3
+        z = h + 0.05
+        pt = ->(u, v) { Geom::Point3d.new(u, d / 2.0 + v, z) }
+        line = ->(p1, p2) { (e = ents.add_line(pt.call(*p1), pt.call(*p2))) && e.respond_to?(:layer=) && (e.layer = tg) }
+        line.call([stop + dir * r, 0], [hook, 0])                         # shaft, from the edge of the 0
+        line.call([hook, 0], [hook - dir * size * 0.6, size * 0.32])      # arrowhead
+        line.call([hook, 0], [hook - dir * size * 0.6, -size * 0.32])
+        pts = (0..20).map { |i| an = Math::PI * 2 * i / 20; [stop + r * Math.cos(an), r * Math.sin(an)] }
+        pts.each_cons(2) { |p1, p2| line.call(p1, p2) }                    # the 0
+      end
+
+      # The hook mark as text, for the framing table (wall always lies the same way there).
+      def hook_text(params)
+        bar = "\u2014" * 12
+        Framing.from_end?(params) ? "0 #{bar}>" : "<#{bar} 0"
       end
 
       # ---------- highlight a slot ----------

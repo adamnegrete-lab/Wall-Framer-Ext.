@@ -146,6 +146,10 @@ function renderWall(w) {
       ins.issues.forEach(function (i) {
         var li = el('li', {}, [el('a', { text: i.label + ': ' + i.message, onclick: function () { call('zoom', { slot: i.slot_id }); } })]);
         if (i.hint) li.appendChild(el('div', { 'class': 'hint', text: i.hint }));
+        if (String(i.slot_id).indexOf('LEGEND:') === 0) {
+          var why = el('input', { placeholder: 'Why is this wall different? (e.g. "24 O.C. per note 3, sheet A1.1")', 'aria-label': 'Reason', style: 'width:70%' });
+          li.appendChild(el('div', {}, [why, el('button', { text: 'Save reason', onclick: function () { call('explain', { kind: i.slot_id, text: why.value }); } })]));
+        }
         if (i.fix) li.appendChild(el('div', { 'class': 'hint', text: 'Should be: ' + i.fix.size + ' x ' + i.fix.length_text }));
         ul.appendChild(li);
       });

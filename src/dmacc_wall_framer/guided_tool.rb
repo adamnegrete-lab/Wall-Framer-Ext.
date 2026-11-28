@@ -154,9 +154,9 @@ module DMACC
           UI.beep
           Sketchup.status_text = "#{@focus}: set the corners first - click the Corners tool."
         elsif (row = click_row)
-          g, key = row
+          g, key, why = row
           Dialogs.open_frame(g, row: key)
-          Sketchup.status_text = "#{Builder.params_of(g)['id']}: type it in the Frame Wall form - it goes in as soon as you press Enter."
+          Sketchup.status_text = why || "#{Builder.params_of(g)['id']}: type it in the Frame Wall form - it goes in as soon as you press Enter."
         elsif @target && @target[1].id == 'TP:2'
           Sketchup.status_text = 'Double top plates go on with the Double Top Plates tool, once every wall on the floor is up.'
         elsif fg
@@ -174,8 +174,15 @@ module DMACC
         end
         return nil unless @target
         g, slot, p = @target
-        key = CutList.row_for(p, slot.id)
-        key && [g, key]
+        key = CutList.row_for(p, slot.id) or return nil
+        # the rows that set where this piece sits light up with it
+        return [g, [key, 'height']] if %w[TP:1 TP:2].include?(slot.id)
+        full = ['Common Stud', 'King Stud', 'End Stud', 'Corner Stud'].include?(slot.expected['role'])
+        e = (p['entries'] || {})[slot.id]
+        if full && e && e['length'] && (e['length'].to_f - slot.expected['length'].to_f).abs > 1.0 / 32
+          return [g, [key, 'height'], "#{p['id']}'s studs don't fit between the plates: check the plate height on the plans, then your stud length."]
+        end
+        [g, key]
       end
 
       def to_table?(g)
