@@ -1,5 +1,5 @@
 {
-  "version": "0.23.0",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.23.0.rbz",
-  "notes": "Rake walls: 'This is a rake wall' checkbox in the Frame Wall form (asks first, before the plates). Plate height at the hook end and stop end from the plans; top plate cut along the slope; students enter the first stud (long point) and the common difference, and the model cuts every stud, king and header block to the slope. Optional top cut angle. Double plates follow the slope; walls meeting at different plate heights don't need a lap. Shop drawing draws the slope."
+  "version": "0.23.1",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.23.1.rbz",
+  "notes": "Inspector: problems with a whole wall (stud spacing or plate height different from the wall legend, plate splices, rake math) now turn the pieces they're about red, count as one problem instead of missing studs, and the level message lists each wall's problem with a link to it in the Framing Panel."
 }

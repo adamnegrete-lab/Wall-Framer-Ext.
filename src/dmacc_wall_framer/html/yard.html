@@ -98,6 +98,7 @@
   </section>
 </div>
 <div id="status" style="padding:4px 14px"></div>
+<div id="level-result" style="padding:0 14px 6px"></div>
 
 <script>
 var S = null;
@@ -231,6 +232,14 @@ function load(state) {
   renderBuilding(state.building);
 }
 function setStatus(t) { $('status').textContent = t || ''; }
+// Level inspection: each wall with a problem, as a link that switches This Wall to it.
+function levelResult(r) {
+  var box = $('level-result'); if (!box) return;
+  box.innerHTML = '';
+  (r.walls || []).forEach(function (w) {
+    box.appendChild(el('div', {}, [el('a', { text: w.id, onclick: function () { call('focus', { id: w.id }); } }), el('span', { text: ' - ' + w.text })]));
+  });
+}
 $('add-my-note').onclick = function () { var t = $('my-note').value.trim(); if (t) { call('add_my_note', { text: t }); $('my-note').value = ''; } };
 $('post-note').onclick = function () { var t = $('note-text').value.trim(); if (t) { call('post_note', { text: t }); $('note-text').value = ''; } };
 window.onload = function () { sketchup.ready(''); };

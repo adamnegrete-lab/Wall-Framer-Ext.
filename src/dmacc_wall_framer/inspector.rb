@@ -71,8 +71,11 @@ module DMACC
       end
 
       def inspect_wall(wall, entries, level: 'coach', table: Framing::DEFAULT_HEADER_TABLE, student_layout: false)
-        # a stud spacing the student explained (the plans call for it on this wall) is checked as laid out
-        if wall['oc'].to_f.positive? && (wall['oc'].to_f - wall['spacing'].to_f).abs > 0.01 && explained?(wall, 'spacing')
+        # Studs are checked as the student laid them out. A spacing different from the wall legend
+        # is one problem of its own (below) - not a pile of "missing" studs at the legend's spacing.
+        legend_sp = nil
+        if wall['oc'].to_f.positive? && (wall['oc'].to_f - wall['spacing'].to_f).abs > 0.01
+          legend_sp = wall['spacing'].to_f unless explained?(wall, 'spacing')
           wall = wall.merge('spacing' => wall['oc'].to_f)
         end
         slots = Framing.slots(wall, table)
@@ -177,19 +180,22 @@ module DMACC
                                 { 'role' => 'Common Stud', 'size' => wall['stud'], 'length' => 0, 'length_text' => 'single stud' })
           end
         end
-        # Wrong O.C.: one clear issue instead of a pile of off-layout marks
+        # Spacing different from the legend (and no reason given): one clear issue
         oc = wall['oc'].to_f
-        if oc > 0 && (oc - wall['spacing'].to_f).abs > 0.01
+        flag_ids = []
+        if legend_sp
           lay = issues.select { |i| i.fields == ['layout'] }
           issues -= lay
           fmt = ->(v) { v == v.round ? v.round.to_s : v.to_s }
+          flag_ids.concat(slots.select { |sl| sl.phase == 'commons' && sl.kind == :vertical }.map(&:id))
           issues << Issue.new('LEGEND:spacing', 'Stud spacing', ['explain'],
-                              "Different from the wall legend: studs at #{fmt.call(oc)}\" O.C. on a #{fmt.call(wall['spacing'].to_f)}\" O.C. wall type.",
+                              "Different from the wall legend: studs at #{fmt.call(oc)}\" O.C. on a #{fmt.call(legend_sp)}\" O.C. wall type.",
                               'Do the plans call for it on this wall? Then explain why in the Framing Panel (This Wall). ' \
                               "If not, fix the Stud spacing row in the Frame Wall form.", nil)
         end
         # Plate height different from the legend: fine with a reason, otherwise flagged
         if !Framing.rake?(wall) && (lg = legend_for(wall)) && lg['height'] && (wall['height'].to_f - lg['height'].to_f).abs > 0.01 && !explained?(wall, 'height')
+          flag_ids.concat(%w[TP:1 TP:2])
           issues << Issue.new('LEGEND:height', 'Plate height', ['explain'],
                               "Different from the wall legend: plate height #{Framing.fmt_len(wall['height'].to_f)}, the legend says #{Framing.fmt_len(lg['height'].to_f)}.",
                               'Do the plans call for it on this wall (a shed high wall, a taller room)? Then explain why in the Framing Panel (This Wall). ' \
@@ -227,6 +233,7 @@ module DMACC
           end.map(&:id)
           off = issues.select { |i| auto.include?(i.slot_id) && i.fields == ['length'] }
           unless off.empty?
+            flag_ids.concat(off.map(&:slot_id))
             issues -= off
             issues << Issue.new('RAKE:studs', 'Rake studs', ['length'],
                                 "#{off.size} stud#{off.size == 1 ? '' : 's'} don't fit under the sloped top plate.",
@@ -242,18 +249,23 @@ module DMACC
 
         id = wall['id'] || 'Wall'
         total = slots.size + extra
-        wrong = issues.size - blank
+        # problems with the wall as a whole (legend, splices, rake math), not one piece
+        ids = slots.map(&:id)
+        other = issues.reject { |i| ids.include?(i.slot_id) || i.message.start_with?('Not filled') }
+        issues.each { |i| flag_ids << i.slot_id.sub('SPLICE:', '') if i.slot_id.to_s.start_with?('SPLICE:') }
+        wrong = issues.size - blank - other.size
         summary = if issues.empty?
                     "#{id}: PASSED - all #{total} members are correct."
                   else
                     parts = []
+                    parts << "#{other.size} problem#{other.size == 1 ? '' : 's'}: #{other.map(&:label).uniq.join(', ').downcase}" unless other.empty?
                     parts << "#{wrong} member#{wrong == 1 ? '' : 's'} with errors" if wrong > 0
                     parts << "#{blank} not filled in" if blank > 0
                     "#{id}: #{parts.join(', ')} (#{correct} of #{total} correct)."
                   end
         issues = shape_for_level(issues, level)
         { 'wall_id' => id, 'total' => total, 'correct' => correct, 'blank' => blank,
-          'wrong' => wrong, 'issues' => issues, 'summary' => summary, 'level' => level }
+          'wrong' => wrong, 'issues' => issues, 'summary' => summary, 'level' => level, 'flag_ids' => flag_ids.uniq }
       end
 
       def ply_issue(slot, have, bad)

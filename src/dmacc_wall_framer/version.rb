@@ -1,5 +1,5 @@
 module DMACC
   module WallFramer
-    VERSION = '0.23.0'.freeze
+    VERSION = '0.23.1'.freeze
   end
 end

@@ -63,6 +63,10 @@ chk((Builder.params_of(s_w)['cutlist'] || {}).keys.none? { |k| k.start_with?('co
 studs.(s_w, 'L', 'L', '24')
 Dialogs.inspect_group(s_w); ins = Builder.params_of(s_w)['last_inspection']; ins['issues'].reject! { |i| i['slot_id'] == 'TP:2' }
 chk(ins['issues'].size == 1 && ins['issues'][0]['slot_id'] == 'LEGEND:spacing' && ins['issues'][0]['message'].include?('24" O.C. on a 16" O.C. wall type'), "different O.C. flagged once, to explain: #{ins['issues'].map { |i| i['message'] }}")
+q = Builder.params_of(s_w)
+commons = Builder.work_slots(q).select { |x| x.phase == 'commons' && x.kind == :vertical }.map(&:id)
+chk((commons - q['flags']).empty? && commons.any?, 'the common studs show red in the model')
+chk(ins['summary'].include?('1 problem: stud spacing') && ins['summary'].include?('13 of 14'), "summary says one problem, not missing studs: #{ins['summary']}")
 # the student explains it (plans call for 24 here): passes, and it's in the notes + grade report
 Dialogs.open_yard; yd = UI::HtmlDialog.all.reverse.find { |d| d.file.to_s.end_with?('yard.html') }
 Dialogs.focus_wall(Builder.params_of(s_w)['id'])

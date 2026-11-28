@@ -300,7 +300,7 @@ module DMACC
           full = Inspector.inspect_wall(p, p['entries'], level: 'fix', table: Project.header_table, student_layout: Project.settings['student_layout'])
           res = Inspector.inspect_wall(p, p['entries'], level: level, table: Project.header_table, student_layout: Project.settings['student_layout'])
           res['issues'] = res['issues'].map(&:to_h)
-          p['flags'] = level == 'count' ? [] : full['issues'].reject { |i| i.message.start_with?('Not filled') }.map(&:slot_id)
+          p['flags'] = level == 'count' ? [] : (full['issues'].reject { |i| i.message.start_with?('Not filled') }.map(&:slot_id) + full['flag_ids']).uniq
           p['last_inspection'] = res
           Builder.set_params(g, p)
           Builder.rebuild(g)
@@ -329,11 +329,18 @@ module DMACC
           return 'Inspection could not run.' unless res
           bad = res.select { |r| r['correct'] != r['total'] || r['issues'].any? }
           laps = lap_problems(level)
+          @level_walls = bad.map do |r|
+            first = r['issues'].map { |i| i.is_a?(Hash) ? i : i.to_h }.find { |i| !i['message'].to_s.start_with?('Not filled') } || r['issues'].first
+            { 'id' => r['wall_id'], 'text' => first ? "#{first['label']}: #{first['message']}" : r['summary'] }
+          end
           if bad.empty? && laps.empty?
             "#{level} passed inspection - every wall."
           else
             parts = []
-            parts << "#{bad.size} of #{res.size} walls have problems (red in the model): #{bad.map { |r| r['wall_id'] || r['summary'].split(':').first }.join(', ')}" unless bad.empty?
+            unless bad.empty?
+              parts << "#{bad.size} of #{res.size} walls have problems (red in the model) - " +
+                       @level_walls.map { |b| "#{b['id']}: #{b['text']}" }.join(' | ')
+            end
             unless laps.empty?
               parts << "double top plates don't lap at #{laps.map { |c| "#{c['joint']['butt']}/#{c['joint']['through']}" }.join(', ')} " \
                        '(the wall that butts gets its double plate first - take the pieces off and set them again in order)'
@@ -363,6 +370,7 @@ module DMACC
           msg = inspect_level(Builder.params_of(g)['level'])
           Sketchup.status_text = msg
           js(@yard, 'setStatus', msg) if @yard&.visible?
+          js(@yard, 'levelResult', 'walls' => @level_walls || []) if @yard&.visible?
           js(@frame, 'setStatus', msg) if @frame&.visible?
           refresh_yard
           refresh_frame
