@@ -37,16 +37,19 @@ DMACC::WallFramer.frame_wall
 fd = UI::HtmlDialog.all.last
 fd.fire('ready')
 fs = fd.last('load')
-check(fs['wall']['id'] == 'W-101' && fs['cutlist'].map { |r| r['key'] }.first(2) == %w[plate:BP plate:TP:1], 'frame state: cut list starts with the plates')
+check(fs['wall']['id'] == 'W-101' && fs['cutlist'].map { |r| r['key'] }.first(3) == %w[height plate:BP plate:TP:1], 'frame state: cut list starts with the plates')
 check(!fs.key?('slots'), 'no member-list (advanced) tab any more')
-fd.fire('save_openings', { 'pos_mode' => 'left', 'openings' => [
-  { 'mark' => 'w1', 'type' => 'Window', 'x_text' => '30', 'width_text' => "3'", 'height_text' => '40 1/2', 'sill_text' => '82 1/2', 'header' => '2x6', 'plies' => '3' },
-  { 'mark' => 'D1', 'type' => 'Door', 'x_text' => "9' 2\"", 'width_text' => '38', 'height_text' => '82-1/2', 'sill_text' => '', 'header' => '2x10', 'plies' => '3' }]})
+wl = Builder.params_of(w1)['length'].to_f
+fd.fire('save_openings', { 'openings' => [
+  { 'mark' => 'w1', 'type' => 'Window', 'x_text' => '48', 'width_text' => "3'", 'height_text' => '40 1/2', 'sill_text' => '82 1/2', 'header' => '2x6', 'plies' => '3' },
+  { 'mark' => 'D1', 'type' => 'Door', 'from' => 'stop', 'x_text' => Framing.fmt_len(wl - 129), 'width_text' => '38', 'height_text' => '82-1/2', 'sill_text' => '', 'header' => '2x10', 'plies' => '3' }]})
 check(fd.last('openingErrors') == [], "openings saved #{fd.last('openingErrors')}")
 fs = fd.last('load')
+d1 = Builder.params_of(w1)['openings'].find { |o| o['mark'] == 'D1' }
+check((d1['x'] - (Framing.from_end?(Builder.params_of(w1)) ? wl - 129 - 19 : 110)).abs < 0.01 && fs['openings'].find { |o| o['mark'] == 'D1' }['from'] == 'stop', "D1 measured from the stop end lands right (x #{d1['x']})")
 check(fs['openings'][0]['mark'] == 'W1' && fs['cutlist'].any? { |r| r['key'] == 'king:W1' }, 'opening sections in the cut list')
 # bad opening
-fd.fire('save_openings', { 'pos_mode' => 'left', 'openings' => [{ 'mark' => 'X', 'type' => 'Door', 'x_text' => 'abc', 'width_text' => '36', 'height_text' => '82', 'header' => 'Not shown' }]})
+fd.fire('save_openings', { 'openings' => [{ 'mark' => 'X', 'type' => 'Door', 'x_text' => 'abc', 'width_text' => '36', 'height_text' => '82', 'header' => 'Not shown' }]})
 check(fd.last('openingErrors').any? { |e| e.include?("couldn't read") }, 'bad opening rejected')
 # fill it right, then two wrong rows
 CutStudent.fill(w1)

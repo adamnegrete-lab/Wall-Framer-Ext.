@@ -88,7 +88,49 @@ module DMACC
         p['home'] = { 'o' => t.origin.to_a.map(&:to_f), 'x' => t.xaxis.to_a.map(&:to_f) }
         set_params(g, p)
         move_group(g, table_transform(g))
-        rebuild(g) # puts the LAYOUT START label on
+        rebuild(g) # wall name moves under the table; its chalk lines stay on the deck
+      end
+
+      # Double plate records that come off if this wall is laid back down: its own pieces,
+      # then whatever that frees up, as on site - a lap with nothing under it comes off, and
+      # a through wall's piece set after a lap that came off comes off too (so the lap can
+      # go back on first). [indexes into dtp_seq, other wall ids]
+      def dtp_tied_to(g)
+        p = params_of(g)
+        return [[], []] unless dtp_seq.any?
+        _ws, shapes, joints = dtp_context(p['level'])
+        spans, = Joints.replay(shapes, joints, dtp_seq)
+        idx = (spans[p['id']] || []).map { |sp| sp['i'] }
+        loop do
+          n = idx.size
+          joints.each do |j|
+            sh = shapes.find { |x| x['id'] == j['butt'] } or next
+            b_sps = (spans[j['butt']] || []).select { |sp| j['end'] == 'start' ? sp['a'] <= 0.5 : sp['b'] >= sh['len'] - 0.5 }
+            t_sps = (spans[j['through']] || []).select { |sp| sp['a'] <= j['a1'].to_f + 0.5 && sp['b'] >= j['a0'].to_f - 0.5 }
+            idx |= b_sps.map { |sp| sp['i'] } if t_sps.any? { |sp| idx.include?(sp['i']) }
+            b_sps.select { |bs| idx.include?(bs['i']) }.each { |bs| idx |= t_sps.select { |ts| ts['i'] > bs['i'] }.map { |ts| ts['i'] } }
+          end
+          break if idx.size == n
+        end
+        seq = dtp_seq
+        [idx, idx.map { |i| seq[i]['wall'] }.uniq - [p['id']]]
+      end
+
+      # A standing wall back on the framing table, any time: its double plate and the laps
+      # onto it come off, its inspection marks clear, everything else stays nailed in.
+      def lay_back_down(g)
+        p = params_of(g)
+        idx, = dtp_tied_to(g)
+        unless idx.empty?
+          seq = dtp_seq
+          Project.update { |d| d['dtp_seq'] = seq.each_with_index.reject { |_r, i| idx.include?(i) }.map(&:first) }
+          recompute_dtps(p['level'])
+        end
+        p = params_of(g)
+        p['flags'] = []
+        p.delete('last_inspection')
+        set_params(g, p)
+        lay_down(g)
       end
 
       # Raise it and set it on its chalk line.
@@ -99,7 +141,76 @@ module DMACC
         p.delete('home')
         set_params(g, p)
         move_group(g, t)
-        rebuild(g) # takes the LAYOUT START label off
+        rebuild(g) # takes its chalk-line outline off the deck
+      end
+
+      # ---------- chalk lines left on the deck while a wall is out on the table ----------
+
+      def ghost_of(id)
+        Sketchup.active_model.entities.grep(Sketchup::Group).find { |e| !e.deleted? && e.get_attribute(DICT, 'ghost') == id }
+      end
+
+      def remove_ghost(id)
+        gh = ghost_of(id) or return
+        gh.locked = false if gh.respond_to?(:locked=)
+        gh.erase!
+      end
+
+      # Any ghost whose wall is gone or standing again (deleted walls, old undo states).
+      def clear_stray_ghosts
+        out = table_walls.map { |w| params_of(w)['id'] }
+        Sketchup.active_model.entities.grep(Sketchup::Group).each do |e|
+          next if e.deleted?
+          id = e.get_attribute(DICT, 'ghost') or next
+          next if out.include?(id)
+          e.locked = false if e.respond_to?(:locked=)
+          e.erase!
+        end
+      end
+
+      def dashed(model, e)
+        return unless e && e.respond_to?(:line_style=) && model.respond_to?(:line_styles)
+        st = model.line_styles['Dash'] || model.line_styles['Dashed']
+        e.line_style = st if st
+      rescue StandardError
+        nil
+      end
+
+      # Footprint of the wall at its home (plate width x length), its opening RO edges and
+      # centerlines dashed, and its name. Snappable for the Tape; not part of the wall.
+      def draw_ghost(g)
+        model = Sketchup.active_model
+        p = params_of(g)
+        remove_ghost(p['id'])
+        gh = model.entities.add_group
+        gh.set_attribute(DICT, 'ghost', p['id'])
+        gh.name = "#{p['id']} chalk lines (wall is on the framing table)"
+        ents = gh.entities
+        len = p['length'].to_f
+        d = Framing.depth(p)
+        z = 0.05
+        tg = tag(model, TAG_MARKS)
+        line = lambda do |a, b, dash = false|
+          e = ents.add_line(Geom::Point3d.new(a[0], a[1], z), Geom::Point3d.new(b[0], b[1], z))
+          e.layer = tg if e && e.respond_to?(:layer=)
+          dashed(model, e) if dash
+          e
+        end
+        pts = [[0, 0], [len, 0], [len, d], [0, d]]
+        4.times { |i| line.call(pts[i], pts[(i + 1) % 4]) }
+        (p['openings'] || []).each do |o|
+          x0 = o['x'].to_f
+          x1 = x0 + o['width'].to_f
+          [x0, x1].each { |x| line.call([x, 0], [x, d], true) }
+          cx = (x0 + x1) / 2.0
+          line.call([cx, -3], [cx, d + 3], true)
+        end
+        t = ents.add_text("#{p['id']} - on the framing table", Geom::Point3d.new(len / 2.0, d / 2.0, z))
+        t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
+        gh.layer = tg if gh.respond_to?(:layer=)
+        gh.transformation = home(g)
+        lock(gh)
+        gh
       end
 
       # ---------- finding walls ----------
@@ -149,7 +260,9 @@ module DMACC
       TYPE_KEYS = %w[stud spacing height top_plates function bearing].freeze
 
       def apply_type(params, type)
+        keep = params['height_custom'] && params['type'] == type['name'] ? params['height'] : nil
         TYPE_KEYS.each { |k| params[k] = type[k] }
+        params['height'] = keep if keep
         params['type'] = type['name']
         params
       end
@@ -341,8 +454,23 @@ module DMACC
 
       # ---------- partition backing at tees ----------
 
-      # kind: 'ladder' (flat blocks between the studs either side, at the
-      # instructor's spacing) or 'channel' (two studs flanking the partition).
+      # kind: 'ladder' (flat blocks between the studs either side: one on the bottom plate for
+      # base, one tight under the top plate for crown, then every 24" O.C. down from the top),
+      # 'flat_2x6' (one 2x6 laid flat) or 'flat_2x4' (two 2x4s laid flat side by side), the
+      # backer centered on the partition at the wall face, plate to plate. 'channel' is
+      # only drawn for old models.
+      FLAT_BACKERS = { 'flat_2x6' => ['2x6', 1], 'flat_2x4' => ['2x4', 2] }.freeze
+
+      # Any stud on the layout (built or not: commons, kings, jacks, cripples, corner pieces)
+      # sitting where a flat backer would run plate to plate.
+      def backer_blocker(p, x0, x1)
+        work_slots(p).find do |s|
+          next false unless %i[vertical post].include?(s.kind)
+          w = s.kind == :post ? (Framing::ACTUAL[p['stud']] || Framing::T) : Framing::T
+          s.x < x1 - 0.01 && s.x + w > x0 + 0.01
+        end
+      end
+
       def install_tee(group, tee_id, kind)
         p = params_of(group)
         slot = work_slots(p).find { |s| s.id == "TEE:#{tee_id}" } or return 'That tee is gone.'
@@ -358,8 +486,24 @@ module DMACC
         a1 = t['a1'].to_f
         stud = ->(x) { { 'role' => 'Backing Stud', 'size' => size, 'length' => sl, 'x' => x, 'y' => 0.0, 'z' => tt, 'dx' => tt, 'dy' => d, 'dz' => sl } }
         geom = []
+        narrow = false
         if kind == 'channel'
           geom << stud.call(a0 - tt) << stud.call(a1)
+        elsif (fb = FLAT_BACKERS[kind])
+          bsize, n = fb
+          bw = Framing::ACTUAL[bsize]
+          total = bw * n
+          cx = (a0 + a1) / 2.0
+          x0 = cx - total / 2.0
+          if (blk = backer_blocker(p, x0, x0 + total))
+            return "A stud on your layout (#{blk.label}) is right where the flat backer goes - use ladder blocking here."
+          end
+          y = t['side'] == 'out' ? 0.0 : d - tt
+          n.times do |i|
+            geom << { 'role' => 'Flat Backer', 'size' => bsize, 'length' => sl, 'x' => x0 + i * bw, 'y' => y, 'z' => tt, 'dx' => bw, 'dy' => tt, 'dz' => sl }
+          end
+          # it has to hang past the partition at least 1/2" each side for the drywall to catch
+          narrow = total < (a1 - a0) + 1.0 - 0.01
         else
           # studs already in the wall on each side of the partition
           xs = work_slots(p).select { |s| s.kind == :vertical && s.anchor == :bottom && Inspector.slot_done?(s, (p['entries'] || {})[s.id]) }
@@ -378,16 +522,21 @@ module DMACC
           len = right - x0
           y = t['side'] == 'out' ? 0.0 : d - tt
           oc = (Project.settings['ladder_oc'] || 24).to_f
-          z = tt + oc - w / 2.0
-          while z + w < tt + sl - 1
-            geom << { 'role' => 'Ladder Block', 'size' => size, 'length' => len, 'x' => x0, 'y' => y, 'z' => z, 'dx' => len, 'dy' => tt, 'dz' => w }
-            z += oc
+          block = ->(z) { geom << { 'role' => 'Ladder Block', 'size' => size, 'length' => len, 'x' => x0, 'y' => y, 'z' => z, 'dx' => len, 'dy' => tt, 'dz' => w } }
+          block.call(tt)                 # on the bottom plate (base)
+          top = tt + sl - w
+          block.call(top)                # under the top plate (crown)
+          z = top - oc                   # then every 24" O.C. down from the top block
+          while z >= tt + w + 1.0
+            block.call(z)
+            z -= oc
           end
         end
         pieces = geom.map { |g| Stock.piece(g['size'], g['length']) }
         p = params_of(group)
         (p['entries'] ||= {})[slot.id] = { 'role' => 'Partition Backing', 'size' => size, 'length' => geom.sum { |g| g['length'] },
                                            'auto' => true, 'kind' => kind, 'geom' => geom, 'pieces' => pieces }
+        p['entries'][slot.id]['narrow'] = true if narrow
         touch(p, slot.id)
         set_params(group, p)
         rebuild(group)
@@ -719,7 +868,7 @@ module DMACC
         dtp_splice_xs(p, sp, cuts).each do |x|
           unless studs.any? { |c| (c - x).abs <= 1.0 / 8 }
             near = studs.min_by { |c| (c - x).abs }
-            return "That splice lands at #{Framing.fmt_len(Framing.layout_dist(p, x))} from the arrow end - it isn't centered on a stud. " \
+            return "That splice lands at #{Framing.fmt_len(Framing.layout_dist(p, x))} from the hook end - it isn't centered on a stud. " \
                    "Double plate splices land in the middle of a stud, same as the plates#{near ? " (closest stud center: #{Framing.fmt_len(Framing.layout_dist(p, near))})" : ''}."
           end
           close = tp.find { |t| (t - x).abs < 24 - 1e-6 }
@@ -988,11 +1137,11 @@ module DMACC
             place_ghost(model, group.entities, Framing.ghost_for(params, slot), slot)
           end
         end
-        add_chalk_lines(model, group.entities, params)
+        add_chalk_lines(model, group.entities, params) unless params['home'] # on the table they stay on the deck
         add_plate_marks(model, group.entities, params) if Inspector.complete?(entries['BP'])
-        add_start_arrow(model, group.entities, params)
+        add_hook_marks(model, group.entities, params, entries)
         add_wall_label(model, group.entities, params)
-        add_start_tag(model, group.entities, params) if params['home'] # on the framing table
+        params['home'] ? draw_ghost(group) : remove_ghost(params['id'])
         lock(group) # can't be opened or nudged by accident; Tape Measure still snaps to it
         group
       end
@@ -1019,7 +1168,8 @@ module DMACC
         (params['openings'] || []).each do |o|
           cx = o['x'].to_f + o['width'].to_f / 2.0
           line.call([cx, 0, z], [cx, d, z])
-          t = ents.add_text("#{o['mark']} CL", Geom::Point3d.new(cx, 0, z))
+          # leader into the room, so the text clears the wall's name
+          t = ents.add_text("#{o['mark']} CL", Geom::Point3d.new(cx, d, z), Geom::Vector3d.new(0, 18, 0))
           t.layer = tg if t.respond_to?(:layer=)
         end
         (params['marks'] || []).each do |m|
@@ -1129,35 +1279,49 @@ module DMACC
       end
 
       # The wall's ID floating above the middle of the wall (its own tag, so it can be hidden).
+      # On the framing table it sits below the bottom plate, out of the way of the marks.
       def add_wall_label(model, ents, params)
-        t = ents.add_text(params['id'].to_s, Geom::Point3d.new(params['length'].to_f / 2.0, Framing.depth(params) / 2.0, params['height'].to_f + 12))
+        z = params['home'] ? -14.0 : params['height'].to_f + 12
+        txt = params['home'] ? "#{params['id']} on the framing table" : params['id'].to_s
+        t = ents.add_text(txt, Geom::Point3d.new(params['length'].to_f / 2.0, Framing.depth(params) / 2.0, z))
         return unless t
         t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
         t.set_attribute(DICT, 'wall_label', true) if t.respond_to?(:set_attribute)
       end
 
-      # On the framing table: a LAYOUT START label over the corner where the layout starts.
-      # It's model text, so it stays up whatever tool is in hand (Tape Measure too).
-      def add_start_tag(model, ents, params)
-        x = Framing.from_end?(params) ? params['length'].to_f : 0.0
-        t = ents.add_text(x.zero? ? 'LAYOUT START >' : '< LAYOUT START', Geom::Point3d.new(x, Framing.depth(params) / 2.0, params['height'].to_f + 12))
-        return unless t
-        t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
-        t.set_attribute(DICT, 'wall_label', true) if t.respond_to?(:set_attribute)
-      end
-
-      # Small arrow on top of the wall at the layout end (where the tape hooks), pointing down the wall.
-      def add_start_arrow(model, ents, params)
-        z = params['height'].to_f + 0.25
-        d = Framing.depth(params)
+      # The plate mark crews draw:  0------->  in the middle of the plate. The tape hooks on
+      # the arrow end (hook end); 0 is the stop end. Drawn on the top face of the top plate
+      # (seen in plan view) and on the front edge of both plates once they're in (seen on
+      # the table). Real edges, so they show in every view.
+      def add_hook_marks(model, ents, params, entries)
         len = params['length'].to_f
-        pts = Framing.from_end?(params) ? [[len, 0, z], [len - 10, d / 2.0, z], [len, d, z]] : [[0, 0, z], [10, d / 2.0, z], [0, d, z]]
-        f = ents.add_face(pts)
-        f.reverse! if f.normal.z < 0
-        f.material = material(model, 'Framing - Start Arrow', [40, 40, 40])
-        f.back_material = f.material
-        f.edges.each { |e| e.layer = tag(model, TAG_MARKS) }
-        f.layer = tag(model, TAG_MARKS)
+        d = Framing.depth(params)
+        h = params['height'].to_f
+        tg = tag(model, TAG_MARKS)
+        hook_at_start = !Framing.from_end?(params)
+        span = [[len * 0.4, 48.0].min, 8.0].max
+        a = len / 2.0 - span / 2.0
+        b = len / 2.0 + span / 2.0
+        hook, stop = hook_at_start ? [a, b] : [b, a]
+        dir = hook_at_start ? -1.0 : 1.0 # toward the hook end
+        # pt(u, v): u along the wall, v across the face; face picks the plane
+        mark = lambda do |pt, size|
+          line = ->(p1, p2) { (e = ents.add_line(pt.call(*p1), pt.call(*p2))) && e.respond_to?(:layer=) && (e.layer = tg) }
+          r = size * 0.32
+          line.call([stop - dir * r, 0], [hook, 0])                                  # shaft
+          line.call([hook, 0], [hook - dir * size * 0.6, size * 0.32])               # arrowhead
+          line.call([hook, 0], [hook - dir * size * 0.6, -size * 0.32])
+          c = stop                                                                    # the 0
+          pts = (0..16).map { |i| an = Math::PI * 2 * i / 16; [c + r * Math.cos(an), r * Math.sin(an)] }
+          pts.each_cons(2) { |p1, p2| line.call(p1, p2) }
+        end
+        # top face of the top plate (plan view, and the corner step)
+        mark.call(->(u, v) { Geom::Point3d.new(u, d / 2.0 + v, h + 0.05) }, [d * 0.8, 4.5].min)
+        # front edge (outside face) of each plate that's in
+        { 'BP' => Framing::T / 2.0, 'TP:1' => h - Framing::T * 1.5 }.each do |sid, zc|
+          next unless Inspector.complete?(entries[sid])
+          mark.call(->(u, v) { Geom::Point3d.new(u, -0.05, zc + v) }, Framing::T * 0.9)
+        end
       end
 
       # ---------- highlight a slot ----------
@@ -1220,7 +1384,7 @@ module DMACC
         a, b = endpoints(group)
         table = Project.header_table
         {
-          'id' => p['id'], 'level' => p['level'], 'type' => p['type'],
+          'id' => p['id'], 'level' => p['level'], 'type' => p['type'], 'height' => p['height'].to_f,
           'p1' => [a.x.to_f, a.y.to_f], 'p2' => [b.x.to_f, b.y.to_f],
           'openings' => p['openings'].map do |o|
             c = a.offset(t.xaxis, o['x'].to_f + o['width'].to_f / 2.0)

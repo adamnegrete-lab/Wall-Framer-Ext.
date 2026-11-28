@@ -296,7 +296,7 @@ module DMACC
           cuts = []
           while len - cuts.sum > Framing::STOCK_MAX + 1e-6
             left = len - cuts.sum
-            prompt = cuts.empty? ? "This run is #{Framing.fmt_len(len)} - longest stock is 16'. First piece, from the layout start" :
+            prompt = cuts.empty? ? "This run is #{Framing.fmt_len(len)} - longest stock is 16'. First piece, from the hook end" :
                                    "Next piece (#{Framing.fmt_len(left)} of the run left)"
             res = UI.inputbox([prompt], [@last_dtp_cut || ''], [''], title)
             return false unless res
@@ -340,14 +340,14 @@ module DMACC
         if fg
           fp = Builder.params_of(fg)
           draw_box(view, fg.transformation, [0, 0, 0], [fp['length'].to_f, Framing.depth(fp), fp['height'].to_f], 'blue', 1)
-          draw_wall_label(view, fg, fp) unless Builder.on_table?(fg) # on the table the LAYOUT START label is in the model
+          draw_wall_label(view, fg, fp) unless Builder.on_table?(fg) # on the table its name is in the model, under the bottom plate
         end
         if @corner
           g, p, end_name = @corner
           d = Framing.depth(p)
           x0 = end_name == 'start' ? 0.0 : p['length'].to_f - 12.0
           draw_box(view, g.transformation, [x0, 0, 0], [x0 + 12.0, d, p['height'].to_f], 'magenta', 3)
-          txt = "#{end_name == 'start' ? 'Layout start' : 'Opposite end'} corner - click for its row in the form"
+          txt = "#{end_name == 'start' ? 'Hook end' : 'Stop end'} corner - click for its row in the form"
           view.draw_text(view.screen_coords(Geom::Point3d.new(x0 + 6, 0, p['height'].to_f).transform(g.transformation)), "  #{txt}")
           return
         end

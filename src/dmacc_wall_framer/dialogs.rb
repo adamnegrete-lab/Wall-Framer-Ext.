@@ -79,6 +79,7 @@ module DMACC
           d.add_action_callback('zoom') { |_c, a| zoom(JSON.parse(a)['slot']) }
           d.add_action_callback('set_row') { |_c, a| set_row(JSON.parse(a)) }
           d.add_action_callback('build_stand') { |_c, _a| build_and_stand }
+          d.add_action_callback('lay_down') { |_c, _a| lay_back_down }
           d.add_action_callback('stand_up') do |_c, _a|
             g = frame_group or next
             activate_tool
@@ -107,6 +108,26 @@ module DMACC
 
         def ready_to_build?(p)
           p['openings_done'] && CutList.all_filled?(CutList.rows(p))
+        end
+
+        # A standing wall back onto the framing table (asks first; names what comes off).
+        def lay_back_down
+          g = frame_group or return
+          p = Builder.params_of(g)
+          return if Builder.on_table?(g)
+          idx, others = Builder.dtp_tied_to(g)
+          off = []
+          off << 'its double top plate' if idx.any? { |i| Builder.dtp_seq[i]['wall'] == p['id'] }
+          off << "the pieces tied into it on #{others.join(', ')}" unless others.empty?
+          msg = "Lay #{p['id']} back down on the framing table?" + (off.empty? ? '' : " #{off.join(' and ').sub(/\A./, &:upcase)} come off - set them again (in order) after it's back up.")
+          return unless UI.messagebox(msg, MB_YESNO) == IDYES
+          operation("Lay #{p['id']} Down") { Builder.lay_back_down(g) }
+          focus_wall(p['id'])
+          activate_tool
+          Views.table(g)
+          send_frame
+          js(@frame, 'setStatus', "#{p['id']} is back on the framing table. Fix what you need, then Build and stand wall.")
+          refresh_yard
         end
 
         # Every row filled: put in anything still waiting, then stand the wall up.
@@ -157,11 +178,12 @@ module DMACC
             'wall' => { 'id' => p['id'], 'type' => p['type'], 'level' => p['level'], 'stud' => p['stud'],
                         'spacing' => p['spacing'], 'length_text' => len_text(p['length']),
                         'height_text' => len_text(p['height']) },
-            'pos_mode' => 'center',
             'hdr_flat' => Framing::HDR_FLAT,
             'openings' => p['openings'].map do |o|
-              { 'mark' => o['mark'], 'type' => o['type'],
-                'x_text' => len_text(Framing.layout_dist(p, o['x'].to_f + o['width'].to_f / 2.0)),
+              from = o['from'] == 'stop' ? 'stop' : 'hook'
+              hook_d = Framing.layout_dist(p, o['x'].to_f + o['width'].to_f / 2.0)
+              { 'mark' => o['mark'], 'type' => o['type'], 'from' => from,
+                'x_text' => len_text(from == 'stop' ? p['length'].to_f - hook_d : hook_d),
                 'width_text' => len_text(o['width']), 'height_text' => len_text(Framing.ro_height(o)),
                 'sill_text' => o['type'] == 'Window' ? len_text(o['height']) : '',
                 'header' => Framing.header_choice(o['header']),
@@ -174,6 +196,7 @@ module DMACC
             'stud_sizes' => %w[2x4 2x6],
             'stage' => Builder.stage(p), 'next' => next_hint(p),
             'on_table' => Builder.on_table?(group),
+            'table_on' => !!Project.settings['framing_table'],
             'ready_to_build' => ready_to_build?(p),
             'header_tables' => Project.sfpa_tables,
             'start_side' => Framing.from_end?(p) ? 'right' : 'left',
@@ -201,18 +224,19 @@ module DMACC
             h = parse_required(o['height_text'], "#{name} RO height", errs)
             d = parse_required(o['x_text'], "#{name} position", errs)
             head = o['type'] == 'Window' ? parse_required(o['sill_text'], "#{name} head height", errs) : h
-            # position is from the arrow end, to the center or to the near edge of the RO
+            # position is to the center of the RO, from the hook end (or the stop end, row by row)
+            from = o['from'] == 'stop' ? 'stop' : 'hook'
             x = nil
             if d && w
-              near = data['pos_mode'] == 'center' ? d - w / 2.0 : d
-              x = Framing.from_end?(p) ? len - near - w : near
+              hook_d = from == 'stop' ? len - d : d
+              x = (Framing.from_end?(p) ? len - hook_d : hook_d) - w / 2.0
             end
             hdr = Framing.header_from_choice(o['header'])
             errs << "#{name}: pick the header from the plans or general notes - if it isn't called out, use the Header table." unless hdr
             plies = o['plies'].to_i
             errs << "#{name}: pick the header plies from the plans (the (2) in \"(2) 2x10\")." if Framing::SIZES.include?(hdr) && plies.zero?
             mark = o['mark'].to_s.strip.upcase
-            op = { 'mark' => mark, 'type' => o['type'], 'x' => x, 'width' => w,
+            op = { 'mark' => mark, 'type' => o['type'], 'x' => x, 'width' => w, 'from' => from,
                    'header' => hdr }.merge(h && head ? Framing.opening_from_ro(o['type'], h, head) : {})
             op['plies'] = plies if Framing::SIZES.include?(hdr)
             old = p['openings'].find { |q| q['mark'] == mark }

@@ -95,13 +95,20 @@ module DMACC
             end
             if s.kind == :backing
               issues << Issue.new(s.id, s.label, ['backing'], "#{s.id.sub('TEE:', '')} tees into this wall - there's no backing behind it.",
-                                  "The partition's end stud and the drywall need something to nail to: ladder blocking or a 3-stud channel.",
+                                  "The partition's end stud and the drywall need something to nail to: a flat backer or ladder blocking.",
                                   { 'role' => 'Partition Backing', 'size' => s.expected['size'], 'length' => 0,
-                                    'length_text' => 'ladder blocking or a 3-stud channel' })
+                                    'length_text' => 'a flat backer or ladder blocking' })
               next
             end
             issues << Issue.new(s.id, s.label, %w[role size length].select { |f| e.nil? || e[f].to_s.empty? || (f == 'length' && e[f].to_f <= 0) },
                                 'Not filled in yet.', nil, nil)
+            next
+          end
+          if e['auto'] && e['narrow']
+            issues << Issue.new(s.id, s.label, ['backing'], "The flat backer behind #{s.id.sub('TEE:', '')} is too narrow.",
+                                'A flat backer has to hang past the partition on both sides so the drywall has something to catch: ' \
+                                'one 2x6 flat behind a 2x4 partition, two 2x4s flat behind a 2x6 partition.',
+                                { 'role' => 'Partition Backing', 'size' => s.expected['size'], 'length' => 0, 'length_text' => 'a wider flat backer' })
             next
           end
           if e['auto']
@@ -180,9 +187,9 @@ module DMACC
             name = pid == 'BP' ? 'Bottom plate' : 'Top plate'
             near = [k, 1].max * sp
             issues << Issue.new("SPLICE:#{pid}", "#{name} splice", ['splice'],
-                                "#{name} splice at #{Framing.fmt_len(d)} from the arrow end isn't centered on a stud.",
-                                "A plate splice has to land in the middle of a stud so both pieces bear on it. Layout marks fall every #{sp == sp.round ? sp.round : sp}\" from the arrow end - a full 16' piece always lands on one.",
-                                { 'role' => name, 'size' => '', 'length' => near, 'length_text' => "splice at #{Framing.fmt_len(near)} from the arrow end" })
+                                "#{name} splice at #{Framing.fmt_len(d)} from the hook end isn't centered on a stud.",
+                                "A plate splice has to land in the middle of a stud so both pieces bear on it. Layout marks fall every #{sp == sp.round ? sp.round : sp}\" from the hook end - a full 16' piece always lands on one.",
+                                { 'role' => name, 'size' => '', 'length' => near, 'length_text' => "splice at #{Framing.fmt_len(near)} from the hook end" })
           end
         end
 

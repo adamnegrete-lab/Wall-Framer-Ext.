@@ -146,15 +146,16 @@ module DMACC
           label += '  <- click: ' + (p['run'] == 'through' ? 'butts' : 'runs through') if w == @hover
           c = Geom::Point3d.new(len / 2, d / 2, 0).transform(Builder.home(w))
           view.draw_text(view.screen_coords(c), "#{p['id']}  #{label}")
-          # layout end: where the tape hooks for the stud layout
+          # hook end: where the tape hooks for the stud layout. Same as the plate mark - the arrow points at it.
           lx = Framing.from_end?(p) ? len : 0.0
           dir = Framing.from_end?(p) ? -1 : 1
-          arrow = [[lx, d / 2], [lx + dir * 18, d / 2], [lx + dir * 12, d / 2 - 3], [lx + dir * 18, d / 2], [lx + dir * 12, d / 2 + 3]]
+          tip = lx + dir * 2
+          arrow = [[lx + dir * 24, d / 2], [tip, d / 2], [tip + dir * 6, d / 2 - 3], [tip, d / 2], [tip + dir * 6, d / 2 + 3]]
                   .map { |ax, ay| Geom::Point3d.new(ax, ay, 0).transform(Builder.home(w)) }
           view.line_width = 2
           view.drawing_color = 'black'
           view.draw(GL_LINE_STRIP, arrow)
-          view.draw_text(view.screen_coords(arrow[1]), ' layout') if w == @hover
+          view.draw_text(view.screen_coords(arrow[0]), ' hook end') if w == @hover
         end
         corners.each do |c|
           at = view.screen_coords(Geom::Point3d.new(c['at'][0], c['at'][1], @elev))
@@ -180,10 +181,10 @@ module DMACC
         open = corners.count { |c| %w[unset conflict].include?(c['status']) }
         Sketchup.status_text =
           if open.zero?
-            'All corners are set. Right-click a wall to pull its stud layout from the other end (the arrow shows the layout end) - line up front and back walls. Esc (or Frame) to start framing.'
+            'All corners are set. The 0---> mark on each wall points to its hook end, where the stud layout starts. Right-click a wall to hook from the other end - line up front and back walls. Esc (or Frame) to start framing.'
           else
             "CORNERS: click a wall to make it run through, again to make it butt. #{open} corner#{open == 1 ? '' : 's'} left to settle. " \
-              'Right-click a wall to pull its stud layout from the other end.'
+              'Right-click a wall to hook its layout from the other end.'
           end
       end
     end

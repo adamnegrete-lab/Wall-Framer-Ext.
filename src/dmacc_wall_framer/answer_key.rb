@@ -51,6 +51,12 @@ module DMACC
           if kw['type'] == sw['type'] then wall_pts += 1
           else notes << { 'area' => 'Walls', 'ok' => false, 'text' => "#{sw['id']}: wall type #{sw['type']}, key has #{kw['type']}." }
           end
+          if kw['height'] && sw['height']
+            wall_max += 1
+            if (kw['height'].to_f - sw['height'].to_f).abs <= SIZE_TOL then wall_pts += 1
+            else notes << { 'area' => 'Walls', 'ok' => false, 'text' => "#{sw['id']}: plate height #{Framing.fmt_len(sw['height'].to_f)}, key has #{Framing.fmt_len(kw['height'].to_f)}." }
+            end
+          end
         end
         s_walls.each do |w|
           notes << { 'area' => 'Walls', 'ok' => false, 'text' => "Extra wall not in the key: #{w['id']}." }
@@ -73,7 +79,11 @@ module DMACC
           op_pts += 1
           checks = []
           if dist(ko['center'], so['center']) <= OPENING_TOL then op_pts += 1
-          else checks << "located #{Framing.fmt_len(dist(ko['center'], so['center']))} off"
+          else
+            off = dist(ko['center'], so['center'])
+            wall = { 3.5 => '2x4', 5.5 => '2x6' }.find { |t, _| (off - t).abs <= 0.25 }
+            checks << "located #{Framing.fmt_len(off)} off" +
+                      (wall ? " - that's a #{wall[1]} wall's thickness: measured from the outside of the building instead of this wall's plate?" : '')
           end
           if (ko['width'] - so['width']).abs <= SIZE_TOL then op_pts += 1
           else checks << "RO width #{Framing.fmt_len(so['width'])} (key #{Framing.fmt_len(ko['width'])})"

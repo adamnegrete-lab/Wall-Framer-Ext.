@@ -230,7 +230,7 @@ module Geom
   class Vector3d; def transform(t) = t.apply_vec(self); end
 end
 module Sketchup
-  class Entities; def add_text(t, p) = (Entity.new.tap { |e| e.name = t; @items << e }); end
+  class Entities; def add_text(t, p, _v = nil) = (Entity.new.tap { |e| e.name = t; @items << e }); end
   class View
     attr_accessor :ray
     def pickray(x, y) = (@ray || [Geom::Point3d.new(x, y, 300), Geom::Vector3d.new(0, 0, -1)])

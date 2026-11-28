@@ -266,7 +266,7 @@ kase('Frame Wall form buttons after its wall was deleted') do
   w = Builder.create_wall(Geom::Point3d.new(0, 400, 0), Geom::Point3d.new(120, 400, 0), 'Level 1', 'INT 2x4')
   Dialogs.open_frame(w); d = CutStudent.frame_dialog; d.fire('ready')
   Sketchup.active_model.entities.instance_variable_get(:@items).delete(w)
-  %w[ready frame_next continue build_stand shop inspect stand_up].each { |c| d.fire(c) rescue finding("form #{c} after delete: #{$!.class} #{$!.message}") }
+  %w[ready frame_next continue build_stand lay_down shop inspect stand_up].each { |c| d.fire(c) rescue finding("form #{c} after delete: #{$!.class} #{$!.message}") }
   d.fire('set_row', { 'key' => 'plate:BP', 'v' => "10'", 'size' => '2x4' }) rescue finding("set_row after delete: #{$!.message}")
   d.fire('save_openings', { 'pos_mode' => 'center', 'openings' => [] }) rescue finding("save_openings after delete: #{$!.message}")
   ok('form buttons on a deleted wall: no crash')

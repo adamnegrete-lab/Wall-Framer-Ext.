@@ -6,7 +6,7 @@ module DMACC
   module WallFramer
     module CutList
       CORNERS = { 'single' => 'Single stud', 'L' => 'L-corner post' }.freeze
-      BACKING = { 'ladder' => 'Ladder blocking', 'channel' => '3-stud channel' }.freeze
+      BACKING = { 'flat_2x6' => 'Flat backer - one 2x6', 'flat_2x4' => 'Flat backer - two 2x4s', 'ladder' => 'Ladder blocking' }.freeze
       OCS = %w[16 19.2 24].freeze
       STUDS = 'Corners + stud layout'
 
@@ -27,6 +27,7 @@ module DMACC
         slots ||= Builder.work_slots(p)
         rows = []
         add = ->(key, sec, label, input, ids, extra = {}) { rows << { 'key' => key, 'section' => sec, 'label' => label, 'input' => input, 'slots' => ids }.merge(extra) }
+        add.call('height', 'Plates', 'Plate height (floor to the top of the double top plate)', 'height', [])
         add.call('plate:BP', 'Plates', 'Bottom plate', 'lens', ['BP'], 'size' => true)
         add.call('plate:TP:1', 'Plates', 'Top plate', 'lens', ['TP:1'], 'size' => true)
         p['openings'].each do |o|
@@ -48,8 +49,8 @@ module DMACC
           add.call("above:#{mk}", sec, 'Header blocks (cripples above)', 'len',
                    ids.call { |s| s.phase == 'cripples' && s.anchor == :top }, 'size' => true, 'opening' => mk, 'layout' => true)
         end
-        add.call('corner:start', STUDS, 'Corner at the layout start', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'start') }.map(&:id))
-        add.call('corner:end', STUDS, 'Corner at the opposite end', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'end') }.map(&:id))
+        add.call('corner:start', STUDS, 'Corner at the hook end', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'start') }.map(&:id))
+        add.call('corner:end', STUDS, 'Corner at the stop end (0)', 'corner', slots.select { |s| s.phase == 'commons' && corner_slot?(s, 'end') }.map(&:id))
         add.call('oc', STUDS, 'Stud spacing (on center)', 'oc', [])
         add.call('common', STUDS, 'Common studs (also end studs + corner post pieces)', 'len',
                  slots.select { |s| s.phase == 'commons' && s.kind != :backing }.map(&:id), 'size' => true)
@@ -81,7 +82,7 @@ module DMACC
         e = p['entries'] || {}
         st = store(p)
         defs(p, slots).map do |r|
-          v = st[r['key']] || {}
+          v = r['key'] == 'height' ? { 'v' => Framing.fmt_len(p['height'].to_f) } : (st[r['key']] || {})
           r = r.merge('value' => v['v'].to_s, 'size_val' => v['size'] || p['stud'])
           r.merge(status(p, r, v, by, e))
         end
@@ -89,6 +90,12 @@ module DMACC
 
       def status(p, r, v, by, e)
         key = r['key']
+        if r['input'] == 'height'
+          t = Project.wall_type(p['type'])
+          th = t && t['height'].to_f
+          note = th && (p['height'].to_f - th).abs > 0.01 ? "Changed from the wall type (#{Framing.fmt_len(th)})." : 'From the wall type - change it if the plans show a different plate height.'
+          return { 'state' => 'placed', 'note' => note }
+        end
         case r['input']
         when 'corner'
           end_name = key.split(':').last
@@ -97,7 +104,7 @@ module DMACC
           return { 'state' => 'placed', 'note' => 'In.' } if done
           st = store(p)
           other = end_name == 'start' ? 'end' : 'start'
-          why = if !(st["corner:#{other}"] || {})['v'] then "pick the #{other == 'end' ? 'opposite end' : 'layout start'} corner too"
+          why = if !(st["corner:#{other}"] || {})['v'] then "pick the #{other == 'end' ? 'stop end' : 'hook end'} corner too"
                 elsif !(st['oc'] || {})['v'] then 'pick the stud spacing'
                 elsif !(st['common'] || {})['v'] then 'type the common stud length'
                 elsif !p['openings_done'] then 'enter the openings above first'
@@ -106,7 +113,7 @@ module DMACC
           return { 'state' => 'waiting', 'note' => "Goes in with the common studs - #{why}." }
         when 'oc'
           return { 'state' => 'todo', 'note' => '' } if v['v'].to_s.empty?
-          return { 'state' => 'placed', 'note' => 'Laid out from the layout start.' } if p['oc']
+          return { 'state' => 'placed', 'note' => 'Laid out from the hook end.' } if p['oc']
           return { 'state' => 'waiting', 'note' => 'Enter the openings above first - the layout skips over them.' } unless p['openings_done']
           return { 'state' => 'waiting', 'note' => 'Pick both corners - then the layout goes on the plates.' }
         end
@@ -158,6 +165,7 @@ module DMACC
       # Stores the student's value and places what it can. Returns an error
       # message for a value that can't be read, else nil.
       def set(group, key, text, size = nil)
+        return set_height(group, text) if key == 'height'
         p = Builder.params_of(group)
         text = text.to_s.strip
         r = defs(p).find { |x| x['key'] == key } or return 'That row is gone - the wall changed.'
@@ -169,7 +177,7 @@ module DMACC
             lens = parse_list(text)
             return "Couldn't read \"#{text}\". Type each piece, a comma between: 16', 4' 1-1/2\"" unless lens
             if lens.any? { |l| l > Framing::STOCK_MAX + 1e-6 }
-              return "Longest plate stock is 16'. Splice it: first piece from the arrow end with the splice centered on a stud, " \
+              return "Longest plate stock is 16'. Splice it: first piece from the hook end with the splice centered on a stud, " \
                      "then a comma and the rest (like 12' 8\", 7' 4\")."
             end
           when 'len'
@@ -195,6 +203,27 @@ module DMACC
         nil
       end
 
+      # Plate height for this wall (a shed's high wall, a taller room). On a standing wall
+      # with studs in, lay it back down first - every stud changes.
+      def set_height(group, text)
+        h = Framing.parse_len(text.to_s.strip)
+        return "Couldn't read \"#{text}\". Try 97 1/8 or 8' 1-1/8\"." unless h
+        return "That's not a wall height - plate height is floor to the top of the double top plate (like 8' 1-1/8\")." unless h.between?(48, 240)
+        p = Builder.params_of(group)
+        return nil if (h - p['height'].to_f).abs < 0.001
+        studs = Builder.work_slots(p).any? { |s| s.kind == :vertical && Inspector.slot_done?(s, (p['entries'] || {})[s.id]) }
+        if studs && !Builder.on_table?(group)
+          return "#{p['id']} is standing with studs in - lay it back down (button at the bottom) before changing its plate height."
+        end
+        t = Project.wall_type(p['type'])
+        p['height'] = h
+        p['height_custom'] = !(t && (t['height'].to_f - h).abs < 0.001)
+        Builder.set_params(group, p)
+        Builder.rebuild(group)
+        apply(group)
+        nil
+      end
+
       # The right answer for a row, from the plans (instructor shortcuts and tests).
       # [value, size] or nil when there's nothing to place yet.
       def answer(p, r)
@@ -208,7 +237,14 @@ module DMACC
         when 'oc'
           sp = p['spacing'].to_f
           [sp == sp.round ? sp.round.to_s : sp.to_s]
-        when 'backing' then ['ladder']
+        when 'backing'
+          t = (p['tee_need'] || []).find { |x| "TEE:#{x['id']}" == r['slots'].first }
+          return ['ladder'] unless t
+          pw = t['a1'].to_f - t['a0'].to_f
+          kind = pw <= 4.5 ? 'flat_2x6' : 'flat_2x4'
+          tot = Framing::ACTUAL[Builder::FLAT_BACKERS[kind][0]] * Builder::FLAT_BACKERS[kind][1]
+          cx = (t['a0'].to_f + t['a1'].to_f) / 2.0
+          Builder.backer_blocker(p, cx - tot / 2.0, cx + tot / 2.0) ? ['ladder'] : [kind]
         when 'lens'
           return nil unless first
           len = first.expected['length'].to_f

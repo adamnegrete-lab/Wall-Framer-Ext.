@@ -1,5 +1,5 @@
 {
-  "version": "0.20.1",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.20.1.rbz",
-  "notes": "Tightening pass: level inspection now checks double top plate laps (logged for grading, plate flagged red). Cut List / Frame Wall form entry points put an unframed wall on the framing table first, so nobody frames a standing wall by accident. Instructor menu needs a password set on the model. Lengths accept ft/in and fraction characters; '7-8 5/8' is rejected instead of read as 15 5/8. Clearer messages."
+  "version": "0.21.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.21.0.rbz",
+  "notes": "Hook end / stop end: 0---> marks on the plates replace LAYOUT START (hook on the arrow end, 0 is the stop end); chalk lines stay on the deck while a wall is on the framing table; wall name under the table. Flat backer (one 2x6, or two 2x4s on a 2x6 partition) replaces the 3-stud channel; ladder blocks at base, crown, then 24 O.C. down. Openings to center only, measured from the hook or stop end per row. Plate height row. Lay this wall back down any time. Grade report flags openings off by a wall's thickness."
 }

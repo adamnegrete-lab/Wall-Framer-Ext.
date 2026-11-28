@@ -222,6 +222,7 @@ module DMACC
           Dialogs.focus_wall(Builder.params_of(w)['id'])
         end
         Stock.clear_old_yard
+        Builder.clear_stray_ghosts
         Dialogs.activate_tool
         Dialogs.tool.set_mode('guided')
       end
@@ -331,6 +332,7 @@ module DMACC
         if UI.messagebox("Delete #{ids.join(', ')}? Its framing goes with it.", MB_YESNO) == IDYES
           Dialogs.operation('Delete Wall') do
             ws.each { |w| w.locked = false; w.erase! }
+            Builder.clear_stray_ghosts
             Builder.forget_dtp(ids)
             Builder.refresh_corner_needs
           end

@@ -36,3 +36,8 @@ require 'pp'; pp AnswerKey.compare(key, stu)
   raise "parse_len(#{s.inspect}) = #{got.inspect}, want #{want.inspect}" unless got == want
 end
 puts 'parse_len student formats ok'
+k2 = { 'walls' => [{ 'id' => 'W-102', 'level' => 'Level 1', 'type' => 'EXT 2x6', 'p1' => [0, 0], 'p2' => [0, 120], 'openings' => [{ 'mark' => 'W2', 'type' => 'Window', 'width' => 36.0, 'height' => 82.5, 'sill' => 42.0, 'header_size' => '2x6', 'center' => [0, 60] }] }] }
+s2 = { 'walls' => [{ 'id' => 'W-102', 'level' => 'Level 1', 'type' => 'EXT 2x6', 'p1' => [0, 0], 'p2' => [0, 120], 'openings' => [{ 'mark' => 'W2', 'type' => 'Window', 'width' => 36.0, 'height' => 82.5, 'sill' => 42.0, 'header_size' => '2x6', 'center' => [0, 65.5] }] }] }
+txt = AnswerKey.compare(k2, s2)['notes'].map { |n| n['text'] }.join(' ')
+raise "no thickness hint: #{txt}" unless txt.include?('outside of the building')
+puts 'opening 5-1/2" off -> thickness hint ok'

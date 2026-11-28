@@ -234,7 +234,7 @@ module DMACC
           out << s
           s
         end
-        end_name = from_end?(w) ? 'layout end' : 'wall start'
+        end_name = 'hook end'
         where = ->(x) { "#{fmt_len(layout_dist(w, x))} from #{end_name}" }
         plates = ['BP', 'TP:1']
 

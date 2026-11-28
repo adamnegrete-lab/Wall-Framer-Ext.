@@ -26,7 +26,7 @@ chk(u['err'].include?('Splice it'), 'the row explains the splice')
 u = set.("16'")
 e = Builder.params_of(g)['entries']['BP']
 chk(e && e['full'] == false && Builder.stage(Builder.params_of(g)) == 'plates', 'first piece on, plate not finished yet')
-chk(u['rows'][0]['note'].include?('Splice in the next piece'), "told to add the next piece: #{u['rows'][0]['note']}")
+chk(u['rows'].find { |r| r['key'] == 'plate:BP' }['note'].include?('Splice in the next piece'), "told to add the next piece: #{u['rows'].find { |r| r['key'] == 'plate:BP' }['note']}")
 # then 4' - splice at 16' lands on a stud at any layout
 set.("16', 4'")
 e = Builder.params_of(g)['entries']['BP']

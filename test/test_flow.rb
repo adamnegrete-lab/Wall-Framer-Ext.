@@ -16,8 +16,11 @@ Builder.resolve_layout('Level 1'); Builder.refresh_corner_needs
 Dialogs.open_yard; Dialogs.activate_tool; tool = Dialogs.tool; tool.activate
 w1 = id.('W-101')
 tool.to_table(w1)
-label = ->(g) { g.entities.to_a.any? { |e| e.respond_to?(:name) && e.name.to_s.include?('LAYOUT START') } }
-chk(label.(w1), 'LAYOUT START label is in the model while the wall is on the table')
+label = ->(g) { g.entities.to_a.any? { |e| e.respond_to?(:name) && e.name.to_s.include?('on the framing table') } }
+ghost = ->(i) { M.entities.grep(Sketchup::Group).find { |e| e.get_attribute(Builder::DICT, 'ghost') == i } }
+chk(label.(w1), 'wall name under the table while the wall is on it')
+gh = ghost.('W-101')
+chk(gh && gh.transformation.origin.distance(Builder.home(w1).origin) < 0.01 && gh.entities.to_a.size >= 5, 'chalk lines left on the deck where W-101 goes')
 fd = CutStudent.frame_dialog; fd.fire('ready')
 st = fd.last('load')
 chk(st['header_tables'] && st['header_tables']['roof'].size == st['header_tables']['openings'].size, 'header table ships with the form (no import needed)')
@@ -30,7 +33,7 @@ fd.fire('ready')
 chk(fd.last('load')['ready_to_build'], 'every row filled -> Build and stand wall offered')
 fd.fire('build_stand')
 chk(!Builder.on_table?(w1) && Builder.framed_and_standing?(w1), 'Build and stand wall: framed and standing on its line')
-chk(!label.(w1), 'label comes off when it stands up')
+chk(!label.(w1) && !ghost.('W-101'), 'standing up: name back over the wall, chalk-line outline gone')
 # Frame next wall: counterclockwise from W-101
 fd.fire('frame_next'); fd.fire('ready')
 chk(fd.last('load')['wall']['id'] == 'W-102' && Builder.on_table?(id.('W-102')), "Frame next wall -> W-102 on the table (#{fd.last('load')['wall']['id']})")
@@ -55,4 +58,21 @@ chk(Builder.on_table?(w4) && Builder.table_walls.size == 1, 'typing a cut length
 # Cut List button: straight to the table
 w2 = id.('W-102'); Dialogs.focus_wall('W-102'); DMACC::WallFramer.cut_list_tool
 chk(Builder.on_table?(w2) && Builder.table_walls.size == 1, 'Cut List button takes the wall to the table (the other one goes back on its line)')
+# plate height: a taller wall (high side of a shed)
+fd = UI::HtmlDialog.all.reverse.find { |d| d.file.to_s.end_with?('frame.html') }
+h0 = Builder.params_of(w2)['height'].to_f
+fd.fire('set_row', { 'key' => 'height', 'v' => "9' 1-1/8\"" })
+q = Builder.params_of(w2)
+tp = Builder.work_slots(q).find { |x| x.id == 'TP:1' }
+chk((q['height'] - 109.125).abs < 0.01 && q['height_custom'] && (Framing.stud_length(q) - (109.125 - 4.5)).abs < 0.01, "plate height 9' 1-1/8\": studs now #{Framing.fmt_len(Framing.stud_length(q))}")
+chk(fd.last('rowsUpdate')['rows'].find { |r| r['key'] == 'height' }['note'].include?('Changed from the wall type'), 'row says it was changed from the wall type')
+Builder.sync_type(Project.wall_type(q['type']))
+chk((Builder.params_of(w2)['height'] - 109.125).abs < 0.01, 'editing the wall type keeps this wall\'s plate height')
+r = CutList.rows(Builder.params_of(w2)).find { |x| x['key'] == 'common' }
+chk(CutList.answer(Builder.params_of(w2), r)[0] == Framing.fmt_len(109.125 - 4.5), 'common stud answer follows the plate height')
+# standing with studs in: lay it down first
+w1p = Builder.params_of(w1)
+Dialogs.open_frame(w1); fd = UI::HtmlDialog.all.reverse.find { |d| d.file.to_s.end_with?('frame.html') }
+fd.fire('set_row', { 'key' => 'height', 'v' => "9'" })
+chk(Builder.params_of(w1)['height'] == w1p['height'] && fd.last('rowsUpdate')['err'].to_s.include?('lay it back down'), "standing wall: #{fd.last('rowsUpdate')['err']}")
 puts($f ? 'SOME FAILED' : 'ALL PASSED')
