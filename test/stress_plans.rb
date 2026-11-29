@@ -430,6 +430,29 @@ if KEY == 'H'
   rc.empty? ? puts("   roof: #{Roof.planes.size} slopes over Level 2, #{pl['trusses'].size} trusses, #{Roof.planes.sum { |x| Roof.sheets(x).size }} sheets, passes") : rc.each { |c| finding("roof: #{c}") }
 end
 
+# Auto-frame the same plans from scratch (double plates off, every wall stripped):
+# it should land on a model that passes the same inspections, laps included.
+begin
+  Project.unlock('stress') if Project.locked?
+  Auto.set_pin('AUTO01'); Auto.unlock('auto01')
+  hand = Builder.all_walls.to_h { |w| q = Builder.params_of(w); [q['id'], [q['entries'].keys.sort, q['oc']]] }
+  Project.update { |d| d['dtp_seq'] = []; d['dtp_order'] = [] }
+  Builder.all_walls.each { |w| Auto.strip(w) }
+  lvs.sort_by { |l| (Project.level(l) || {})['elev'].to_f }.each do |lv|
+    done, probs = Auto.frame_floor(lv)
+    probs.each { |pr| finding("auto: #{pr}") }
+    bad = Builder.interlock(lv).reject { |c| c['ok'] }
+    finding("auto #{lv}: laps #{bad.map { |c| c['text'] }.first(2)}") unless bad.empty?
+    m = Dialogs.inspect_level(lv)
+    finding("auto #{lv}: #{m[0, 300]}") unless m.include?('passed')
+    puts "   auto-frame #{lv}: #{done.size} walls, #{m[0, 60]}"
+  end
+  diff = Builder.all_walls.map { |w| q = Builder.params_of(w); [q['id'], [q['entries'].keys.sort, q['oc']]] }.reject { |i, v| hand[i] == v }
+  finding("auto framed differently from the hand framing: #{diff.map(&:first).first(5)}") unless diff.empty?
+rescue StandardError => e
+  finding("auto-frame crashed: #{e.class}: #{e.message} @ #{e.backtrace.find { |l| l.include?('dmacc') }}")
+end
+
 # every other dialog opens on the finished model without errors
 begin
   Dialogs.open_setup; sd = UI::HtmlDialog.all.last; sd.fire('ready') if sd.cbs['ready']

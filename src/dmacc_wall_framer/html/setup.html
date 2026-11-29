@@ -86,6 +86,12 @@
       <label for="pw2">Repeat password</label><input type="password" id="pw2">
     </div>
     <p><button class="btn" id="set-pw">Set password</button></p>
+    <h2>Auto-frame PIN</h2>
+    <p class="note">Give this to a student who should have Auto-frame (late changes, extra work). They type it in the Framing Panel once and it stays unlocked in their file. Auto walls still go through inspection and show as AUTO in the grade report.</p>
+    <div class="box set">
+      <label for="autopin">PIN - exactly 6 letters or numbers (blank = Auto-frame off)</label><input type="password" id="autopin" maxlength="6" autocomplete="off">
+    </div>
+    <p><button class="btn" id="set-pin">Set PIN</button> <span class="note" id="pin-state"></span></p>
   </div>
 
   <div id="login" style="display:none">
@@ -169,6 +175,7 @@ $('set-pw').onclick = function () {
   if ($('pw1').value !== $('pw2').value) { $('status').textContent = "Passwords don't match."; return; }
   call('set_password', { pw: $('pw1').value }); $('pw1').value = ''; $('pw2').value = '';
 };
+$('set-pin').onclick = function () { call('set_auto_pin', { pin: $('autopin').value }); $('autopin').value = ''; };
 $('save').onclick = function () {
   var p = { levels: read('#levels'), wall_types: read('#types') };
   if (S.instructor) {
@@ -198,6 +205,7 @@ function load(state) {
     ? 'Using: ' + state.sfpa + '. First-floor walls under another level use the roof + floor table; top-level walls use the roof-only table. Span is read from the house width.'
     : 'No header tables found.';
   $('ladder_oc').value = state.settings.ladder_oc || 24;
+  $('pin-state').textContent = state.auto_pin ? 'A PIN is set in this model.' : 'No PIN set - Auto-frame is off.';
   $('instructor').style.display = state.instructor ? '' : 'none';
   $('login').style.display = (!state.instructor && state.locked) ? '' : 'none';
   var canEdit = state.instructor || state.settings.students_edit_setup;

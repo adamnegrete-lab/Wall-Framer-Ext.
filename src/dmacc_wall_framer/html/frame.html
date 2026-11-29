@@ -326,7 +326,7 @@ $('hdr-btn').addEventListener('click', function () { showHeaderTable($('hdr-pane
 // ---------- called from Ruby ----------
 function load(state) {
   S = state;
-  $('title').textContent = state.wall.id + ' - ' + state.wall.type + (state.rake ? '  (RAKE WALL)' : '');
+  $('title').textContent = state.wall.id + ' - ' + state.wall.type + (state.rake ? '  (RAKE WALL)' : '') + (state.auto ? '  (AUTO)' : '');
   $('rake').checked = !!state.rake;
   $('rake').disabled = !state.rake_ok;
   $('rake-why').textContent = state.rake_ok ? '' : ' - change it before the plates go in.';

@@ -1,5 +1,5 @@
 {
-  "version": "0.24.0",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.24.0.rbz",
-  "notes": "Wall sheathing and roof sheathing, first version. Exterior walls get a Sheathing section in the Frame Wall form (after framing): sheets run vertical or horizontal, sheet size, first sheet from the hook end; corners wrap where a wall butts, openings cut out, seams checked for wood under them. New Roof button: set the roof from the plans (gable or shed, pitch, heel, eave and rake overhangs, truss spacing) and the roof planes and truss layout are drawn; then sheathe it (first sheet in the eave row, ridge row rip) and it's checked joint by joint. Instructor shortcut to sheathe a floor. Restart SketchUp for the Roof button."
+  "version": "0.25.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.25.0.rbz",
+  "notes": "Auto-frame (6-character PIN): student does the legend, walls, corners and openings table; Auto-frame does the rest incl. double top plates in lap order, re-frames on change, still inspected, tagged AUTO. Auto-sheath button. Sheathing rebuilt from plain boxes (fixes broken sheets at doors) and half see-through."
 }

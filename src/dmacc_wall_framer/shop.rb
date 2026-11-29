@@ -35,7 +35,7 @@ module DMACC
             @media print{.bar{display:none} body{margin:0}}
           </style></head><body>
           <div class="bar"><button onclick="window.print()">Print</button></div>
-          <h1>Shop Drawing - #{h(wall['id'])} (#{h(wall['type'])})</h1>
+          <h1>Shop Drawing - #{h(wall['id'])} (#{h(wall['type'])})#{wall['auto'] ? ' - AUTO-FRAMED' : ''}</h1>
           <div class="meta">#{h(wall['level'])} | #{Framing.fmt_len(wall['length'])} long |
           #{h(wall['stud'])} @ #{wall['spacing']}" O.C. | #{Framing.rake?(wall) ? "rake wall, #{Framing.fmt_len(Framing.top_at(wall, 0))} to #{Framing.fmt_len(Framing.top_at(wall, wall['length'].to_f))} (#{Framing.rake_pitch(wall)} in 12)" : "#{Framing.fmt_len(wall['height'])} overall"} |
           #{wall['top_plates'].to_i == 2 ? 'double' : 'single'} top plate | viewed from the framing side, wall start on the LEFT</div>

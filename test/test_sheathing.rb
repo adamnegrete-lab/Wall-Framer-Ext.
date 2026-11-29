@@ -62,8 +62,9 @@ chk(rows.size == 3 && (j0 & j1).empty?, "horizontal: #{rows.size} rows (top row 
 w3 = id.('W-103')
 Dialogs.open_frame(w3); fd = CutStudent.frame_dialog; fd.fire('ready')
 CutList.fill_sheathing(w3)
-holes = sheets.(w3).sum { |g| g.entities.to_a.grep(Sketchup::Face).size - 1 }
-chk(holes >= 1, "door cut out of the sheets on W-103 (#{holes} cutout#{holes == 1 ? '' : 's'})")
+nfaces = ->(g) { g.entities.to_a.grep(Sketchup::Group).sum { |pg| pg.entities.to_a.grep(Sketchup::Face).size } }
+holes = sheets.(w3).sum { |g| g.entities.to_a.grep(Sketchup::Group).size - 1 }
+chk(holes >= 1, "door cut out of the sheets on W-103 (#{holes} extra piece#{holes == 1 ? '' : 's'})")
 chk(ins.(w3).none? { |i| i.slot_id.start_with?('SHEATH') }, "W-103 answer passes: #{ins.(w3).map(&:message)}")
 # the instructor shortcut sheathes the whole floor, and it passes
 Dialogs.focus_wall('W-101'); Instructor.sheath_floor
@@ -74,10 +75,26 @@ chk(ext.all? { |w| ins.(w).none? { |i| i.slot_id.start_with?('SHEATH') } }, "the
 Dialogs.open_frame(w1); fd = CutStudent.frame_dialog; fd.fire('ready')
 fd.fire('lay_down')
 chk(Builder.on_table?(w1) && sheets.(w1).any?, 'laid back down: the sheathing comes along on the table')
-before = sheets.(w1).sum { |g| g.entities.to_a.grep(Sketchup::Face).size }
+before = sheets.(w1).sum { |g| nfaces.(g) }
 ops = fd.last('load')['openings']
 fd.fire('save_openings', { 'openings' => ops + [{ 'mark' => 'W7', 'type' => 'Window', 'from' => 'hook', 'x_text' => "16'", 'width_text' => '24', 'height_text' => '36', 'sill_text' => '82 1/2', 'header' => '2x10', 'plies' => '3' }] })
 CutList.fill(w1)
-after = sheets.(w1).sum { |g| g.entities.to_a.grep(Sketchup::Face).size }
+after = sheets.(w1).sum { |g| nfaces.(g) }
 chk(after > before, "a window added later gets cut out of the sheets (#{before} -> #{after} faces)")
+
+# Sheet pieces: plain rectangles that cover the sheet minus the openings exactly,
+# including a door that runs off the sheet's bottom edge and one cut at the side.
+area = ->(ps) { ps.sum { |a, b, c, d| (b - a) * (d - c) } }
+sh = { 'x0' => 0.0, 'x1' => 48.0, 'z0' => 0.0, 'z1' => 96.0 }
+[
+  [[[30.0, 68.0, 0.0, 82.5]], 48 * 96 - 18 * 82.5],             # door off the bottom + right edge
+  [[[10.0, 34.0, 0.0, 82.5]], 48 * 96 - 24 * 82.5],             # door in the middle, off the bottom
+  [[[-5.0, 20.0, 40.0, 82.5], [30.0, 60.0, 50.0, 70.0]], 48 * 96 - 20 * 42.5 - 18 * 20], # two windows
+  [[[-10.0, 60.0, -1.0, 100.0]], 0.0]                           # covers it all
+].each do |hs, want|
+  ps = Builder.sheet_pieces(sh, hs)
+  clear = ps.all? { |a, b, c, d| hs.none? { |p, q, r, t| a < q - 0.01 && b > p + 0.01 && c < t - 0.01 && d > r + 0.01 } }
+  chk((area.(ps) - want).abs < 0.01 && clear, "sheet pieces cover the sheet minus #{hs.size} opening(s): #{ps.size} pieces, area #{area.(ps).round(2)} (want #{want.round(2)})")
+end
+chk(Builder.sheath_material(Sketchup.active_model).alpha.to_f.between?(0.4, 0.7), 'sheathing is half see-through')
 puts($f ? 'SOME FAILED' : 'ALL PASSED')

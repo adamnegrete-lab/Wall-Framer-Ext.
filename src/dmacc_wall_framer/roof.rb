@@ -203,7 +203,7 @@ module DMACC
         g.layer = tg if g.respond_to?(:layer=)
         e = g.entities
         bad = check
-        osb = Builder.material(m, 'Sheathing - OSB', [206, 172, 112])
+        osb = Builder.sheath_material(m)
         red = Builder.material(m, 'Framing - FLAGGED', [220, 40, 40])
         pls.each do |pl|
           # roof plane outline and truss top chords (layout lines on the plane)

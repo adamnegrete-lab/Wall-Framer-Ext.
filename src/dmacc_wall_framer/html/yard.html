@@ -57,6 +57,10 @@
   .wl .id { font-weight: 600; width: 60px; }
   .wl .st { flex: 1; color: var(--mute); }
   .wl .hold { color: var(--err); }
+  .auto { border: 1px solid #888; border-radius: 4px; padding: 6px 8px; margin-top: 8px; }
+  .auto h2 { margin-bottom: 4px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .05em; border: 1px solid var(--ink); border-radius: 3px; padding: 0 4px; margin-left: 6px; }
+  .auto input { font: 600 14px/1 inherit; width: 110px; padding: 4px 6px; border: 1px solid #aaa; border-radius: 3px; letter-spacing: .15em; text-transform: uppercase; }
 </style>
 </head>
 <body>
@@ -118,7 +122,7 @@ function call(n, p) { $('status').textContent = ''; sketchup[n](JSON.stringify(p
 function renderWall(w) {
   var box = $('wall'); box.innerHTML = '';
   if (!w) { box.appendChild(el('div', { 'class': 'note', text: 'No walls yet. Place walls first.' })); return; }
-  box.appendChild(el('h1', {}, [el('span', { text: w.id + ' - ' + w.type }), el('span', { 'class': 'meta', text: w.level })]));
+  box.appendChild(el('h1', {}, [el('span', {}, [el('span', { text: w.id + ' - ' + w.type }), w.auto ? el('span', { 'class': 'tag', text: 'AUTO' }) : null]), el('span', { 'class': 'meta', text: w.level })]));
   var pct = w.total ? Math.round(100 * w.framed / w.total) : 0;
   box.appendChild(el('div', { 'class': 'progress' }, [el('div', { style: 'width:' + pct + '%' })]));
   box.appendChild(el('div', { 'class': 'meta', text: w.framed + ' of ' + w.total + ' locations framed. Hover a wall to switch to it.' }));
@@ -139,6 +143,7 @@ function renderWall(w) {
     el('button', { text: 'Request inspection (whole level)', onclick: function () { call('inspect'); } }),
     el('button', { text: 'Shop drawing', onclick: function () { call('shop'); } })
   ]));
+  renderAuto(box, w);
   var ins = w.inspection;
   if (ins) {
     var s = el('div', { 'class': 'summary ' + (ins.passed ? 'ok' : 'err') }, [el('strong', { text: ins.summary })]);
@@ -158,6 +163,30 @@ function renderWall(w) {
     }
     box.appendChild(s);
   }
+}
+
+// Auto-frame: only shows in a model where the instructor set a PIN.
+function renderAuto(box, w) {
+  if (!S.auto_pin) return;
+  var a = el('div', { 'class': 'auto' }, [el('h2', { text: 'Auto-frame' })]);
+  if (!S.auto_on) {
+    var pin = el('input', { maxlength: '6', 'aria-label': 'Auto-frame PIN', placeholder: 'PIN' });
+    a.appendChild(el('div', { 'class': 'note', text: 'Ask your instructor for the 6-character PIN.' }));
+    a.appendChild(el('div', { 'class': 'btns' }, [pin, el('button', { text: 'Unlock', onclick: function () { call('auto', { 'do': 'unlock', pin: pin.value }); } })]));
+    box.appendChild(a); return;
+  }
+  a.appendChild(el('div', { 'class': 'note', text: w.auto
+    ? 'This wall is auto-framed. Change its openings or plate height and it re-frames itself. It still goes through inspection.'
+    : 'You do the openings table; Auto-frame does plates, opening units, corners, studs, cripples, backing and double top plates.' }));
+  var b = [
+    el('button', { 'class': 'primary', text: w.auto ? 'Re-frame this wall' : 'Auto-frame this wall', onclick: function () { call('auto', { 'do': 'wall' }); } }),
+    el('button', { text: 'Auto-frame every wall on this floor', onclick: function () { call('auto', { 'do': 'floor' }); } })];
+  if (w.auto) b.push(el('button', { text: 'Turn off for this wall', onclick: function () { call('auto', { 'do': 'off' }); } }));
+  a.appendChild(el('div', { 'class': 'btns' }, b));
+  if (w.stage === 'framed' && w.sheathable) a.appendChild(el('div', { 'class': 'btns' }, [
+    el('button', { text: w.auto_sheath ? 'Re-sheath this wall' : 'Auto-sheath this wall', onclick: function () { call('auto', { 'do': 'sheath' }); } }),
+    el('button', { text: 'Auto-sheath every exterior wall on this floor', onclick: function () { call('auto', { 'do': 'sheath_floor' }); } })]));
+  box.appendChild(a);
 }
 
 function renderBuilding(b) {
@@ -217,7 +246,7 @@ function renderWalls(ws) {
   ws.forEach(function (w) {
     box.appendChild(el('div', { 'class': 'wl', title: 'Work on ' + w.id, onclick: function () { call('focus', { id: w.id }); showTab('wall'); } }, [
       el('span', { 'class': 'id', text: w.id }),
-      el('span', { 'class': 'st', text: w.level + ' - ' + (STAGES[w.stage] || w.stage) })]));
+      el('span', { 'class': 'st', text: w.level + ' - ' + (STAGES[w.stage] || w.stage) + (w.auto ? ' (AUTO)' : '') })]));
   });
 }
 

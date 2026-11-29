@@ -93,6 +93,7 @@ module DMACC
         # One cut-list row typed in: store it, nail what can go in, send the table back.
         def set_row(data)
           g = frame_group or return
+          return auto_row(g, data) if Auto.live?(Builder.params_of(g))
           onto_table(g)
           before = Builder.stage(Builder.params_of(g))
           err = nil
@@ -103,6 +104,31 @@ module DMACC
                                    'stage' => Builder.stage(p), 'on_table' => Builder.on_table?(g), 'next' => next_hint(p),
                                    'ready_to_build' => ready_to_build?(p))
           @tool.announce(g, before) if @tool.respond_to?(:announce)
+          refresh_yard
+          Sketchup.active_model.active_view.invalidate
+        end
+
+        # An auto wall: plate heights (and rake heights) can change - the wall re-frames;
+        # every other row belongs to Auto-frame until it's turned off for this wall.
+        def auto_row(g, data)
+          key = data['key'].to_s
+          p = Builder.params_of(g)
+          err = nil
+          if key == 'height' || key.start_with?('rake:hook', 'rake:stop')
+            operation("Auto-frame #{p['id']}") do
+              Auto.strip(g)
+              err = CutList.set(g, key, data['v'], data['size'])
+              e2 = Auto.refresh(g)
+              err ||= e2
+            end
+          else
+            err = "#{p['id']} is auto-framed. Turn Auto-frame off for this wall (Framing Panel) to frame it by hand."
+          end
+          g = frame_group or return
+          p = Builder.params_of(g)
+          js(@frame, 'rowsUpdate', 'rows' => CutList.rows(p), 'key' => key, 'err' => err,
+                                   'stage' => Builder.stage(p), 'on_table' => Builder.on_table?(g), 'next' => next_hint(p),
+                                   'ready_to_build' => ready_to_build?(p))
           refresh_yard
           Sketchup.active_model.active_view.invalidate
         end
@@ -120,7 +146,12 @@ module DMACC
             return send_frame
           end
           err = nil
-          operation(on ? 'Rake Wall' : 'Level Wall') { err = CutList.set_rake(g, on) }
+          operation(on ? 'Rake Wall' : 'Level Wall') do
+            live = Auto.live?(Builder.params_of(g))
+            Auto.strip(g) if live
+            err = CutList.set_rake(g, on)
+            Auto.refresh(g) if live
+          end
           send_frame
           js(@frame, 'setStatus', err || (on ? 'Rake wall: enter the plate height at each end from the plans, then the plates.' : 'Back to a level wall.'))
         end
@@ -213,7 +244,8 @@ module DMACC
             'on_table' => Builder.on_table?(group),
             'table_on' => !!Project.settings['framing_table'],
             'rake' => Framing.rake?(p),
-            'rake_ok' => %w[BP TP:1].none? { |id| Inspector.complete?((p['entries'] || {})[id]) },
+            'auto' => Auto.auto?(p),
+            'rake_ok' => Auto.live?(p) || %w[BP TP:1].none? { |id| Inspector.complete?((p['entries'] || {})[id]) },
             'ready_to_build' => ready_to_build?(p),
             'header_tables' => Project.sfpa_tables,
             'start_side' => Framing.from_end?(p) ? 'right' : 'left',
@@ -282,7 +314,13 @@ module DMACC
             Builder.rebuild(g)
           end
           js(@frame, 'openingErrors', [])
-          operation('Cut List') { CutList.apply(g) } # rows already typed for these openings go in
+          if Auto.live?(Builder.params_of(g))
+            err = nil
+            operation("Auto-frame #{p['id']}") { err = Auto.refresh(g) }
+            js(@frame, 'setStatus', err) if err
+          else
+            operation('Cut List') { CutList.apply(g) } # rows already typed for these openings go in
+          end
           Sketchup.status_text = ops.empty? ? "#{p['id']}: no openings - on to the studs." : "#{p['id']}: openings saved. Fill in the cut list: kings, jacks, header, sill."
           @tool.announce(g, before) if @tool.respond_to?(:announce) && Builder.find_wall(p['id'])
           send_frame
@@ -393,6 +431,7 @@ module DMACC
 
         # Typing into the form for a wall that's still standing unframed: it goes to the table first.
         def onto_table(g)
+          return if Auto.live?(Builder.params_of(g)) && !Builder.on_table?(g)
           activate_tool
           @tool.to_table(g) if @tool.respond_to?(:to_table?) && @tool.to_table?(g)
         end
@@ -477,7 +516,7 @@ module DMACC
         def walls_list
           Builder.all_walls.map do |w|
             p = Builder.params_of(w)
-            { 'id' => p['id'], 'level' => p['level'], 'type' => p['type'], 'stage' => Builder.stage(p), 'held' => [] }
+            { 'id' => p['id'], 'level' => p['level'], 'type' => p['type'], 'stage' => Builder.stage(p), 'held' => [], 'auto' => Auto.auto?(p) }
           end.sort_by { |x| [x['level'], x['id']] }
         end
 
@@ -616,6 +655,7 @@ module DMACC
           end
           d.add_action_callback('shop') { |_c, _a| (g = focus_group) && open_shop(g) }
           d.add_action_callback('openings') { |_c, _a| (g = focus_group) && start_wall(g) }
+          d.add_action_callback('auto') { |_c, a| auto_action(JSON.parse(a)) }
           d.add_action_callback('zoom') do |_c, a|
             g = focus_group or next
             Builder.highlight(g, JSON.parse(a)['slot'])
@@ -625,6 +665,51 @@ module DMACC
 
         def tool
           @tool
+        end
+
+        # Framing Panel: the Auto-frame box (PIN, this wall, this floor, sheathing, off).
+        def auto_action(data)
+          g = focus_group
+          msg = nil
+          case data['do']
+          when 'unlock'
+            ok = false
+            operation('Unlock Auto-frame') { ok = Auto.unlock(data['pin']) }
+            msg = ok ? 'Auto-frame unlocked in this file.' : 'Wrong PIN.'
+          when 'wall'
+            return unless g
+            id = Builder.params_of(g)['id']
+            operation("Auto-frame #{id}") { msg = Auto.frame(g) }
+            msg ||= "#{id} is framed and standing (AUTO). Request inspection when the floor is done."
+          when 'floor'
+            return unless g
+            lv = Builder.params_of(g)['level']
+            done = probs = nil
+            operation("Auto-frame #{lv}") { done, probs = Auto.frame_floor(lv) }
+            msg = probs.empty? ? "Auto-framed #{done.size} wall#{done.size == 1 ? '' : 's'} on #{lv}, double top plates on in lap order." : "Framed #{done.size}. Not yet: #{probs.join(' ')}"
+          when 'sheath'
+            return unless g
+            id = Builder.params_of(g)['id']
+            operation("Auto-sheath #{id}") { msg = Auto.sheath(g) }
+            msg ||= "#{id} is sheathed (AUTO)."
+          when 'sheath_floor'
+            return unless g
+            lv = Builder.params_of(g)['level']
+            done = probs = nil
+            operation("Auto-sheath #{lv}") { done, probs = Auto.sheath_floor(lv) }
+            msg = probs.empty? ? "Sheathed #{done.size} exterior wall#{done.size == 1 ? '' : 's'} on #{lv}." : "Sheathed #{done.size}. Not yet: #{probs.join(' ')}"
+          when 'off'
+            return unless g
+            id = Builder.params_of(g)['id']
+            return unless UI.messagebox("Turn Auto-frame off for #{id}? Every piece stays where it is and you frame it by hand from here.", MB_YESNO) == IDYES
+            operation("Auto-frame off #{id}") { Auto.off(g) }
+            msg = "#{id} is yours to frame by hand now."
+          end
+          Views.restore if %w[wall floor].include?(data['do']) && Views.respond_to?(:restore)
+          send_yard
+          refresh_frame
+          js(@yard, 'setStatus', msg) if msg
+          Sketchup.active_model.active_view.invalidate
         end
 
         def activate_tool
@@ -693,6 +778,8 @@ module DMACC
           { 'id' => p['id'], 'type' => p['type'], 'level' => p['level'], 'framed' => framed, 'total' => slots.size,
             'stage' => Builder.stage(p), 'openings' => p['openings'].size,
             'on_table' => Builder.on_table?(g),
+            'auto' => Auto.auto?(p), 'auto_sheath' => !!p['auto_sheath'],
+            'sheathable' => Framing.sheathable?(p),
             'editable' => p['openings'].reject { |o| slots.any? { |sl| sl.opening == o['mark'] && Inspector.complete?((p['entries'] || {})[sl.id]) } }
                                        .map { |o| { 'mark' => o['mark'], 'answered' => false } },
             'removable' => if %w[openings units].include?(Builder.stage(p))
@@ -716,7 +803,8 @@ module DMACC
                'framing_table' => !!Project.settings['framing_table'],
                'notes' => job_notes,
                'walls' => walls_list,
-               'instructor' => Project.instructor? && Project.locked?
+               'instructor' => Project.instructor? && Project.locked?,
+               'auto_pin' => Auto.pin_set?, 'auto_on' => Auto.unlocked?
              })
         end
 
@@ -896,6 +984,14 @@ module DMACC
             send_setup
             js(d, 'setStatus', ok ? 'Unlocked.' : 'Wrong password.')
           end
+          d.add_action_callback('set_auto_pin') do |_c, a|
+            next unless Project.instructor?
+            pin = JSON.parse(a)['pin'].to_s
+            err = nil
+            operation('Auto-frame PIN') { err = Auto.set_pin(pin) }
+            send_setup
+            js(d, 'setStatus', err || (pin.strip.empty? ? 'Auto-frame PIN removed - Auto-frame is off in this model.' : 'Auto-frame PIN set. Save the model to keep it.'))
+          end
           d.add_action_callback('set_password') do |_c, a|
             if Project.instructor?
               pw = JSON.parse(a)['pw']
@@ -921,7 +1017,8 @@ module DMACC
                'feedback_levels' => Inspector::LEVELS.to_a,
                'sizes' => Framing::SIZES,
                'instructor' => Project.instructor?,
-               'locked' => Project.locked?
+               'locked' => Project.locked?,
+               'auto_pin' => Auto.pin_set?
              })
         end
 

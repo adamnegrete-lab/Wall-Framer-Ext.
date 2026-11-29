@@ -1,7 +1,7 @@
 require 'sketchup.rb'
 require 'json'
 
-%w[version updater views framing corners joints inspector takeoff answer_key stock shop project builder cutlist roof tools corner_tool guided_tool demo_tool dialogs instructor].each do |f|
+%w[version updater views framing corners joints inspector takeoff answer_key stock shop project builder cutlist roof auto tools corner_tool guided_tool demo_tool dialogs instructor].each do |f|
   Sketchup.require(File.join(__dir__, f))
 end
 
@@ -166,6 +166,7 @@ module DMACC
           <h2>Inspector catches</h2>#{catches_html}
           <h2>Differences from the key</h2>#{notes}
           <h2>Walls framed differently from the wall legend</h2>#{legend_diffs_html}
+          <h2>Auto-framed walls</h2>#{Auto.report_html}
           <h2>Double top plate interlock</h2>#{interlock_html}
           <h2>Student field notes</h2>#{field_notes_html}
           <h2>Inspection history (last 40)</h2><ul>#{log.empty? ? '<li>None</li>' : log}</ul>

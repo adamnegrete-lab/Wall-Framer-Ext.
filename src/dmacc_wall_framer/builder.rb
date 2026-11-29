@@ -1397,10 +1397,53 @@ module DMACC
       end
 
       # Sheathing on the outside face, each sheet its own group, openings cut out.
+      SHEATH_ALPHA = 0.55
+
+      # Sheathing material: OSB colour, about half see-through so the framing behind
+      # stays readable. Set every time so models from older versions pick it up.
+      def sheath_material(model)
+        m = material(model, 'Sheathing - OSB', [206, 172, 112])
+        m.alpha = SHEATH_ALPHA if m.respond_to?(:alpha=)
+        m
+      end
+
+      # A sheet minus the openings, as rectangles: cut the sheet into horizontal bands
+      # at every opening top/bottom, then each band into runs between openings.
+      # Every piece is a plain box, which SketchUp always draws cleanly (cutting
+      # holes into one face breaks when a door touches the sheet's edge).
+      def sheet_pieces(s, holes)
+        x0, x1, z0, z1 = s['x0'].to_f, s['x1'].to_f, s['z0'].to_f, s['z1'].to_f
+        cut = holes.map do |hx0, hx1, hz0, hz1|
+          [[hx0, x0].max, [hx1, x1].min, [hz0, z0].max, [hz1, z1].min]
+        end.select { |a, b, c, d| b - a > 0.05 && d - c > 0.05 }
+        zs = ([z0, z1] + cut.flat_map { |_, _, c, d| [c, d] }).map { |z| z.round(4) }.uniq.sort
+        pieces = []
+        zs.each_cons(2) do |za, zb|
+          next if zb - za < 0.05
+          zm = (za + zb) / 2.0
+          blocks = cut.select { |_, _, c, d| c < zm && d > zm }.map { |a, b, _, _| [a, b] }.sort
+          x = x0
+          blocks.each do |a, b|
+            pieces << [x, a, za, zb] if a - x > 0.05
+            x = [x, b].max
+          end
+          pieces << [x, x1, za, zb] if x1 - x > 0.05
+        end
+        # join a piece with the one right below it when they line up (fewer splits)
+        pieces.sort_by { |a, b, c, _| [a, b, c] }.each_with_object([]) do |pc, out|
+          last = out.last
+          if last && (last[0] - pc[0]).abs < 0.01 && (last[1] - pc[1]).abs < 0.01 && (last[3] - pc[2]).abs < 0.01
+            last[3] = pc[3]
+          else
+            out << pc.dup
+          end
+        end
+      end
+
       def add_sheathing(model, ents, params, flags)
         return unless Framing.sheath_ready?(params) && stage(params) == 'framed'
         t = Framing::SHEATH_T
-        osb = material(model, 'Sheathing - OSB', [206, 172, 112])
+        osb = sheath_material(model)
         red = material(model, 'Framing - FLAGGED', [220, 40, 40])
         tg = tag(model, TAG_SHEATH)
         holes = (params['openings'] || []).map do |o|
@@ -1409,28 +1452,57 @@ module DMACC
           [x0, x0 + o['width'].to_f, z0, o['height'].to_f]
         end
         Framing.sheath_sheets(params).each_with_index do |s, i|
+          pieces = sheet_pieces(s, holes)
+          next if pieces.empty? # all opening: SketchUp would drop an empty group anyway
           g = ents.add_group
           g.name = "Sheathing #{i + 1}"
           g.layer = tg if g.respond_to?(:layer=)
           g.set_attribute(DICT, 'sheathing', i)
           e = g.entities
-          rect = ->(x0, x1, z0, z1) { [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]] }
-          face = e.add_face(rect.call(s['x0'], s['x1'], s['z0'], s['z1']))
-          holes.each do |hx0, hx1, hz0, hz1|
-            a = [hx0, s['x0']].max
-            b = [hx1, s['x1']].min
-            c = [hz0, s['z0']].max
-            d = [hz1, s['z1']].min
-            next if b - a < 0.05 || d - c < 0.05
-            inner = e.add_face(rect.call(a, b, c, d))
-            inner.erase! if inner && inner.respond_to?(:erase!) && !inner.equal?(face)
+          pieces.each do |x0, x1, z0, z1|
+            # each piece its own box (nested group) so SketchUp never fuses them;
+            # drawn on the outside face of the framing (y = 0), pushed out to y = -t
+            pg = e.add_group
+            face = pg.entities.add_face([x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0])
+            next unless face
+            face.reverse! if face.respond_to?(:normal) && face.normal.y > 0
+            face.pushpull(t)
+            hide_inner_splits(pg.entities, s, holes)
           end
-          face = e.grep(Sketchup::Face).max_by { |f| f.respond_to?(:area) ? f.area : 0 } if face.respond_to?(:deleted?) && face.deleted?
-          next unless face
-          face.reverse! if face.normal.y > 0 # push out, away from the framing
-          face.pushpull(t)
           g.material = flags.include?("SHEATH:#{i}") ? red : osb
         end
+      end
+
+      # The splits between pieces of one sheet aren't seams: hide those lines so the
+      # only lines a student sees are real sheet edges and the opening cut-outs.
+      def hide_inner_splits(ents, s, holes)
+        return unless defined?(Sketchup::Edge)
+        wood = lambda do |x, z|
+          x > s['x0'].to_f + 0.01 && x < s['x1'].to_f - 0.01 && z > s['z0'].to_f + 0.01 && z < s['z1'].to_f - 0.01 &&
+            holes.none? { |a, b, c, d| x > a - 0.01 && x < b + 0.01 && z > c - 0.01 && z < d + 0.01 }
+        end
+        ents.grep(Sketchup::Edge).each do |ed|
+          p0 = ed.start.position
+          p1 = ed.end.position
+          mx = (p0.x.to_f + p1.x.to_f) / 2.0
+          mz = (p0.z.to_f + p1.z.to_f) / 2.0
+          dx = (p1.x.to_f - p0.x.to_f).abs
+          dz = (p1.z.to_f - p0.z.to_f).abs
+          next if dx < 0.01 && dz < 0.01 # an edge through the thickness
+          d = 0.1
+          inside = dx > dz ? (wood.call(mx, mz - d) && wood.call(mx, mz + d)) : (wood.call(mx - d, mz) && wood.call(mx + d, mz))
+          next unless inside
+          ed.hidden = true
+        end
+        # faces left between two touching pieces are inside the sheet: remove them
+        ents.grep(Sketchup::Face).select do |f|
+          n = f.normal
+          next false unless n.y.abs < 0.01
+          c = f.bounds.center
+          n.x.abs > n.z.abs ? (wood.call(c.x.to_f - 0.1, c.z.to_f) && wood.call(c.x.to_f + 0.1, c.z.to_f)) : (wood.call(c.x.to_f, c.z.to_f - 0.1) && wood.call(c.x.to_f, c.z.to_f + 0.1))
+        end.each { |f| f.erase! unless f.deleted? }
+      rescue StandardError
+        nil
       end
 
       # The hook mark as text, for the framing table (wall always lies the same way there).
