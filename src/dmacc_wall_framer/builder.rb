@@ -410,7 +410,16 @@ module DMACC
           l = layout_of(w)
           s = r['s']
           len = r['e'] - s
-          next if (len - p['length'].to_f).abs < 1e-6 && (s - p['s0'].to_f).abs < 1e-6 && p['layout']
+          miter = r['miter']
+          if (len - p['length'].to_f).abs < 1e-6 && (s - p['s0'].to_f).abs < 1e-6 && p['layout']
+            if p['miter'] != miter # same length, the angle changed: plates and end studs move
+              miter ? p['miter'] = miter : p.delete('miter')
+              set_params(w, p)
+              rebuild(w)
+            end
+            next
+          end
+          miter ? p['miter'] = miter : p.delete('miter')
           delta = s - p['s0'].to_f
           a = Geom::Point3d.new(l['p1'][0], l['p1'][1], home(w).origin.z)
           u = Geom::Vector3d.new(l['p2'][0] - l['p1'][0], l['p2'][1] - l['p1'][1], 0)
@@ -468,6 +477,7 @@ module DMACC
               side = Joints.local(sh, mid)[1] > sh['depth'] / 2.0 ? 'in' : 'out'
               need[end_name] = { 'type' => 'L', 'side' => side, 'by' => j['butt'] }
             end
+            (p['miter'] || {}).each_key { |en| need[en] = { 'type' => 'angled' } }
             tees = []
             joints.each do |j|
               next unless j['through'] == p['id'] && j['kind'] == 'tee'
@@ -484,6 +494,8 @@ module DMACC
               other = shapes.find { |x| x['id'] == j['through'] } or next
               ext[j['end']] = (other['depth'] + Framing::SHEATH_T).round(4)
             end
+            # angled corner: sheathing runs to the outside point (back off the end where the outside face is the short one)
+            (p['miter'] || {}).each { |en, m| ext[en] = m['face'] == 'out' ? -m['cut'].to_f : 0.0 }
             next if p['corner_need'] == need && (p['tee_need'] || []) == tees && p['sheath_ext'] == ext
             p['corner_need'] = need
             p['tee_need'] = tees
@@ -1319,11 +1331,28 @@ module DMACC
         defn
       end
 
+      # A plate mitered where walls meet at an angle: its plan outline pushed up the plate's thickness.
+      def plan_definition(model, name, m)
+        pts = m.plan.map { |x, y| [x.to_f - m.x, y.to_f - m.y] }
+        key = 'Q|' + name + '|' + format('%.4f', m.dz) + '|' + pts.map { |x, y| format('%.3f,%.3f', x, y) }.join(';')
+        defn = model.definitions.find { |dd| dd.get_attribute(DICT, 'key') == key }
+        return defn if defn
+        defn = model.definitions.add(name)
+        defn.set_attribute(DICT, 'key', key)
+        face = defn.entities.add_face(pts.map { |x, y| [x, y, 0] })
+        face.reverse! if face.normal.z < 0
+        face.pushpull(m.dz)
+        defn
+      end
+
       def place(model, ents, m, params, slot, flagged)
         len_s = Framing.fmt_len(m.length)
         name = "#{m.nominal} #{m.type} #{len_s}"
         key = format('M|%s|%.4f|%.4f|%.4f', name, m.dx, m.dy, m.dz)
-        defn = m.poly ? poly_definition(model, name, m) : box_definition(model, name, key, m.dx, m.dy, m.dz)
+        defn = if m.poly then poly_definition(model, name, m)
+               elsif m.plan then plan_definition(model, name, m)
+               else box_definition(model, name, key, m.dx, m.dy, m.dz)
+               end
         defn.set_attribute(DICT, 'role', m.type)
         defn.set_attribute(DICT, 'size', m.nominal)
         defn.set_attribute(DICT, 'length', m.length)
@@ -1367,6 +1396,20 @@ module DMACC
         return unless t
         t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
         t.set_attribute(DICT, 'wall_label', true) if t.respond_to?(:set_attribute)
+        add_pocket_label(model, ents, params) unless params['home']
+      end
+
+      # Angled corner: the pocket behind the two end studs is framed on site. Labeled once
+      # per corner (on the wall that ends there), inside the house.
+      def add_pocket_label(model, ents, params)
+        Framing.miter(params, 'end') or return
+        d = Framing.depth(params)
+        x = params['length'].to_f - Framing.end_cut(params, 'end') / 2.0
+        at = Geom::Point3d.new(x, d, params['height'].to_f / 2.0)
+        t = ents.add_text('Angled corner: framed on site', at, Geom::Vector3d.new(0, 18, 0))
+        return unless t
+        t.layer = tag(model, TAG_LABELS) if t.respond_to?(:layer=)
+        t.set_attribute(DICT, 'pocket_label', true) if t.respond_to?(:set_attribute)
       end
 
       # The plate mark crews draw:  0------->  in the middle of the plate. The tape hooks on

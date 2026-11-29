@@ -16,6 +16,17 @@ module DMACC
         s.to_s.gsub('&', '&amp;').gsub('<', '&lt;').gsub('>', '&gt;').gsub('"', '&quot;')
       end
 
+      # Angled corners: plates cut to the long point and mitered; the pocket is framed on site.
+      def angled_note(wall)
+        return '' unless Framing.angled?(wall)
+        ends = %w[start end].filter_map do |en|
+          m = Framing.miter(wall, en) or next
+          "#{en == 'start' ? 'wall start' : 'wall end'}: #{m['face'] == 'in' ? 'inside' : 'outside'} face #{Framing.fmt_len(m['cut'].to_f)} short of the long point"
+        end
+        "<p class=\"note\"><strong>Angled corner#{ends.size > 1 ? 's' : ''}:</strong> plates are cut to the long point and mitered (#{h(ends.join('; '))}). " \
+          'The first stud is a full stud as close to the point as it fits; the pocket is framed on site.</p>'
+      end
+
       # opts: 'letters' (bool), 'cutlist' (bool), 'elevation' (bool: draw every member)
       def html(wall, opts, table = Framing::DEFAULT_HEADER_TABLE)
         slots = Framing.slots(wall, table)
@@ -39,6 +50,7 @@ module DMACC
           <div class="meta">#{h(wall['level'])} | #{Framing.fmt_len(wall['length'])} long |
           #{h(wall['stud'])} @ #{wall['spacing']}" O.C. | #{Framing.rake?(wall) ? "rake wall, #{Framing.fmt_len(Framing.top_at(wall, 0))} to #{Framing.fmt_len(Framing.top_at(wall, wall['length'].to_f))} (#{Framing.rake_pitch(wall)} in 12)" : "#{Framing.fmt_len(wall['height'])} overall"} |
           #{wall['top_plates'].to_i == 2 ? 'double' : 'single'} top plate | viewed from the framing side, wall start on the LEFT</div>
+          #{angled_note(wall)}
           #{svg(wall, slots, opts)}
           #{legend(opts)}
           <h2>Plate layout - tape hooked on the #{Framing.from_end?(wall) ? 'wall end (layout pulls from the right)' : 'wall start'}</h2>

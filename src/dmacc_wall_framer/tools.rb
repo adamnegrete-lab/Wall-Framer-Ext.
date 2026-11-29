@@ -6,6 +6,8 @@ module DMACC
     #
     #   Click        start / end of a wall
     #   Type length  exact length in the current direction (Enter)
+    #   Type an angle  <45 (or 45°) turns that far off the last wall (+ = left, - = right);
+    #                  8' <45 places an 8' wall at that angle in one go
     #   Shift (hold) lock the current direction
     #   Esc          done - go set the corners
     #
@@ -13,6 +15,7 @@ module DMACC
     # always taken from the model axes (not from the wall you just placed).
     class DrawWallTool
       SNAP_DEG = 3.0       # snap to an axis / previous wall within this angle
+      TURNS = [22.5, 45.0, 67.5].freeze # angled corners: snaps off the last wall (and the axes)
       CLOSE_TOL = 0.5      # end within 1/2" of the chain start = close the loop
       MAX_LEN = 480.0      # 40' - longest wall for this course
 
@@ -195,11 +198,13 @@ module DMACC
           @snap = :lock
           return project(pt, @lock)
         end
-        cands = [[:x, X_AXIS], [:y, Y_AXIS]]
+        cands = [[:x, X_AXIS], [:y, Y_AXIS], [:diag, turn(X_AXIS, 45)], [:diag, turn(X_AXIS, -45)]]
         if @prev
           pd = Builder.home(@prev).xaxis
-          cands << [:prev, Geom::Vector3d.new(pd.x, pd.y, 0)]
+          base = Geom::Vector3d.new(pd.x, pd.y, 0)
+          cands << [:prev, base]
           cands << [:perp, Geom::Vector3d.new(-pd.y, pd.x, 0)]
+          TURNS.each { |t| [t, -t].each { |a| cands << [:"turn#{a}", turn(base, a)] } }
         end
         best = nil
         cands.each do |name, dir|
@@ -211,6 +216,25 @@ module DMACC
         return pt unless best
         @snap = best[1]
         project(pt, best[2])
+      end
+
+      # dir turned deg degrees in plan (+ = counterclockwise = a left turn)
+      def turn(dir, deg)
+        a = deg * Math::PI / 180.0
+        Geom::Vector3d.new(dir.x * Math.cos(a) - dir.y * Math.sin(a), dir.x * Math.sin(a) + dir.y * Math.cos(a), 0)
+      end
+
+      # "8' <45", "<45", "45°", "-22.5d" -> [length or nil, angle or nil]; nil when it's not an angle entry
+      def parse_angle(text)
+        m = text.strip.match(/\A(.*?)\s*(?:<\s*(-?\d+(?:\.\d+)?)\s*(?:°|d|deg)?|(?:\A|\s)(-?\d+(?:\.\d+)?)\s*(?:°|d|deg))\z/)
+        return nil unless m
+        ang = (m[2] || m[3]).to_f
+        len = m[1].to_s.strip
+        [len.empty? ? nil : len, ang]
+      end
+
+      def angle_text(a)
+        a == a.round ? a.round.to_s : a.to_s.sub('.5', '½')
       end
 
       def project(pt, dir)
@@ -280,6 +304,31 @@ module DMACC
           @prev = nil
           Sketchup.status_text = "Start set #{Framing.fmt_len(d)} from the corner on #{f[:params]['id']}. Now draw the wall across - it snaps to the far wall's face."
           view.invalidate
+          return
+        end
+        if @start && (pa = parse_angle(text))
+          len_txt, ang = pa
+          return UI.beep if ang.abs >= 180
+          base = if @prev
+                   pd = Builder.home(@prev).xaxis
+                   Geom::Vector3d.new(pd.x, pd.y, 0)
+                 else
+                   X_AXIS
+                 end
+          dir = turn(base, ang)
+          dir.normalize!
+          if len_txt
+            d = Framing.parse_len(len_txt)
+            return UI.beep unless d && d.positive?
+            dir.length = d
+            finish_wall(@start.offset(dir), view)
+          else
+            @lock = dir
+            @snap = :angle
+            @angle = ang
+            Sketchup.status_text = "Locked #{angle_text(ang.abs)}° #{ang.negative? ? 'right' : 'left'} of #{@prev ? 'the last wall' : 'the red axis'}. Type the length and press Enter."
+            view.invalidate
+          end
           return
         end
         return unless @start && @end
@@ -413,6 +462,10 @@ module DMACC
       def snap_name
         { x: 'on red axis', y: 'on green axis', prev: 'parallel to last wall',
           perp: 'square to last wall', lock: 'locked (Shift)', guide: 'on guide/edge',
+          diag: '45° to the axes', angle: "#{angle_text(@angle.to_f.abs)}° (typed)",
+          'turn22.5': '22½° left of last wall', 'turn-22.5': '22½° right of last wall',
+          'turn45.0': '45° left of last wall', 'turn-45.0': '45° right of last wall',
+          'turn67.5': '67½° left of last wall', 'turn-67.5': '67½° right of last wall',
           face: @face ? "on #{@face[:params]['id']} face" : 'on wall face' }[@snap]
       end
 
@@ -427,7 +480,8 @@ module DMACC
         Sketchup.vcb_label = 'Length'
         Sketchup.status_text =
           if @start
-            "#{@type}: click the next corner or type a length. Shift locks direction. Click the first point to close the loop. Esc when done."
+            "#{@type}: click the next corner or type a length. Angled wall: type <45 (left turn) or <-45 (right), or 8' <45 for both. " \
+              'Shift locks direction. Click the first point to close the loop. Esc when done.'
           else
             "#{@type} on #{@level}: lay out walls like the floor plan. Exterior: draw on the outside face line (framing builds to the LEFT). " \
               'Interior: hover the face of a wall already drawn, type your plan dimension from the corner + Enter, then draw across.'

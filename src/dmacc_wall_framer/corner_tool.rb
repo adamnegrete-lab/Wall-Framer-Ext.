@@ -81,6 +81,11 @@ module DMACC
         pick(view, x, y)
         return unless @hover
         p = Builder.params_of(@hover)
+        mine = Builder.plan_corners(@level)[1].select { |c| c['walls'].include?(p['id']) }
+        if mine.any? && mine.all? { |c| c['status'] == 'angled' }
+          Sketchup.status_text = "#{p['id']} meets its walls at an angle - the plates miter to the point, nothing to set here."
+          return
+        end
         run = p['run'] == 'through' ? 'butt' : 'through'
         hit = Builder.affected_by_run(@hover, run).map { |id| Builder.find_wall(id) }.compact.select { |w| Builder.framed?(Builder.params_of(w)) }
         unless hit.empty?
@@ -165,6 +170,9 @@ module DMACC
             view.draw_text(at, "  #{c['walls'].join(' & ')} both #{both} - one has to #{both == 'butt' ? 'run through' : 'butt'}")
           when 'unset'
             view.draw_text(at, '  ?')
+          when 'angled'
+            view.drawing_color = 'black'
+            view.draw_text(at, '  angled - framed on site')
           end
         end
       end

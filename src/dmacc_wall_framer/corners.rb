@@ -75,7 +75,17 @@ module DMACC
               end
               break if partner
             end
-            if partner
+            if partner && (mt = miter(w, partner, pt, end_name))
+              # angled corner: the plates meet at the point, mitered; no through/butt decision
+              key = [w['id'], partner['id']].sort
+              unless seen[key]
+                seen[key] = true
+                corners << { 'walls' => key, 'at' => pt, 'status' => 'angled', 'through' => nil }
+              end
+              x, cut, face = mt
+              (out[w['id']]['miter'] ||= {})[end_name] = { 'cut' => cut.round(4), 'face' => face }
+              end_name == 'end' ? out[w['id']]['e'] = x : out[w['id']]['s'] = x
+            elsif partner
               ope = pend == 'start' ? partner['p1'] : partner['p2']
               near = [ope, [ope[0] + partner['n'][0] * partner['depth'], ope[1] + partner['n'][1] * partner['depth']]]
               a, b = near.map { |q| along(w, q) }.minmax
@@ -110,6 +120,40 @@ module DMACC
           end
         end
         [out, corners]
+      end
+
+      ANGLE_TOL = 0.02 # |cos| above this = not square; above STRAIGHT = a straight run
+
+      STRAIGHT = 0.999
+
+      # Two walls meeting at an angle that isn't square (a bay, a 45). Both are drawn on the
+      # outside face line and meet at pt; the inside faces meet where their lines cross.
+      # Returns [end position along w, cut, face] - the plate runs to its long point and the
+      # short face ('in' or 'out') is cut back by cut - or nil for a square corner.
+      def miter(w, o, pt, end_name)
+        c = w['u'][0] * o['u'][0] + w['u'][1] * o['u'][1]
+        return nil if c.abs <= ANGLE_TOL || c.abs >= STRAIGHT
+        q = cross_lines(inner(w), inner(o)) or return nil
+        x_out = along(w, pt)
+        x_in = along(w, q)
+        cut = (x_out - x_in).abs
+        long_out = end_name == 'end' ? x_out >= x_in : x_out <= x_in
+        x = long_out ? x_out : x_in
+        [x, cut, long_out ? 'in' : 'out']
+      end
+
+      # the inside face line of a wall: [point, direction]
+      def inner(w)
+        [[w['p1'][0] + w['n'][0] * w['depth'], w['p1'][1] + w['n'][1] * w['depth']], w['u']]
+      end
+
+      def cross_lines(a, b)
+        (p, r) = a
+        (q, s) = b
+        den = r[0] * s[1] - r[1] * s[0]
+        return nil if den.abs < 1e-9
+        t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / den
+        [p[0] + r[0] * t, p[1] + r[1] * t]
       end
 
       def close(a, b)

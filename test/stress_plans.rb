@@ -56,7 +56,13 @@ PLANS = {
   'F' => { name: "16x12 drawn clockwise (body outside?)", ext: [[0, 0], [0, 144], [192, 144], [192, 0]], runs: %w[through butt through butt],
            openings: { 1 => [['W1', 'Window', 96, 36, 48, 82.5, '2x8', 3]] } },
   'G' => { name: "bay with a 45-degree corner", ext: [[0, 0], [240, 0], [240, 96], [192, 144], [0, 144]], runs: %w[through butt through butt through],
-           openings: { 0 => [['W1', 'Window', 120, 36, 48, 82.5, '2x8', 3]] } }
+           openings: { 0 => [['W1', 'Window', 120, 36, 48, 82.5, '2x8', 3]] } },
+  'I' => { name: "24x16 with a 45-degree bay on the front (window in the bay)",
+           ext: [[0, 0], [72, 0], [96, -24], [144, -24], [168, 0], [288, 0], [288, 192], [0, 192]],
+           runs: %w[through through through through through butt through butt],
+           openings: { 2 => [['W1', 'Window', 24, 24, 48, 82.5, '2x6', 3]], 4 => [['W2', 'Window', 60, 36, 48, 82.5, '2x8', 3]],
+                       6 => [['D1', 'Door', 60, 38, 82.5, nil, '2x10', 3]] },
+           ints: [[150.0, 5.5, 150.0, 186.5, 'INT 2x4', []]] }
 }.freeze
 KEY = ARGV[0] || 'A'
 PLAN = PLANS.fetch(KEY)

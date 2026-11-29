@@ -163,7 +163,17 @@ module DMACC
           next if want == type
           where = end_name == 'start' ? 'Wall start' : 'Wall end'
           by = (need[end_name] || {})['by']
-          if want == 'L'
+          if want == 'angled'
+            issues << Issue.new("CORNER:#{end_name}", "#{where} corner", ['corner'],
+                                'This is an angled corner.',
+                                'The walls meet at an angle: the plates are mitered to the point, the first stud is a full stud as close to the corner as it fits, and the pocket is framed on site.',
+                                { 'role' => 'Common Stud', 'size' => wall['stud'], 'length' => 0, 'length_text' => 'angled corner' })
+          elsif type == 'angled'
+            issues << Issue.new("CORNER:#{end_name}", "#{where} corner", ['corner'],
+                                'This corner is square, not angled.',
+                                want == 'L' ? "#{by || 'Another wall'} butts into this end - it needs an L-corner post." : 'A single end stud is all it takes here.',
+                                { 'role' => 'Common Stud', 'size' => wall['stud'], 'length' => 0, 'length_text' => want == 'L' ? 'L-corner post' : 'single stud' })
+          elsif want == 'L'
             # the expected post is already reported as not filled - say why instead
             before = issues.size
             issues.reject! { |i| i.slot_id == "LPOST:#{end_name}" }

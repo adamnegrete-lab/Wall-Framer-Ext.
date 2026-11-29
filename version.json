@@ -1,5 +1,5 @@
 {
-  "version": "0.25.0",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.25.0.rbz",
-  "notes": "Auto-frame (6-character PIN): student does the legend, walls, corners and openings table; Auto-frame does the rest incl. double top plates in lap order, re-frames on change, still inspected, tagged AUTO. Auto-sheath button. Sheathing rebuilt from plain boxes (fixes broken sheets at doors) and half see-through."
+  "version": "0.26.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.26.0.rbz",
+  "notes": "Angled walls: walls meeting at any angle (bays, 45s) miter to the point; full stud as close to the corner as it fits; pocket framed on site; no lap check there; sheathing to the outside point. Place Walls snaps 22-1/2 and 45 off the last wall and takes typed angles (<45, 8' <45)."
 }

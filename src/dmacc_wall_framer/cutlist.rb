@@ -5,7 +5,7 @@
 module DMACC
   module WallFramer
     module CutList
-      CORNERS = { 'single' => 'Single stud', 'L' => 'L-corner post' }.freeze
+      CORNERS = { 'single' => 'Single stud', 'L' => 'L-corner post', 'angled' => 'Angled - full stud, pocket framed on site' }.freeze
       BACKING = { 'flat_2x6' => 'Flat backer - one 2x6', 'flat_2x4' => 'Flat backer - two 2x4s', 'ladder' => 'Ladder blocking' }.freeze
       OCS = %w[12 16 19.2 24].freeze
       STUDS = 'Corners + stud layout'
@@ -300,7 +300,7 @@ module DMACC
         case r['input']
         when 'corner'
           need = (p['corner_need'] || {})[r['key'].split(':').last]
-          [need && need['type'] == 'L' ? 'L' : 'single']
+          [need && %w[L angled].include?(need['type']) ? need['type'] : 'single']
         when 'oc'
           sp = p['spacing'].to_f
           [sp == sp.round ? sp.round.to_s : sp.to_s]

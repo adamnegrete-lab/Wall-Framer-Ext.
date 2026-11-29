@@ -18,6 +18,7 @@ module DMACC
   module WallFramer
     module Joints
       TOL = 0.25
+      SQUARE_COS = 0.05 # walls this far off square don't make a lap joint
 
       module_function
 
@@ -49,6 +50,8 @@ module DMACC
             probe = at(b, x + out_dir * 0.5, b['depth'] / 2.0) # just past the wall end
             walls.each do |a|
               next if a['id'] == b['id'] || (a['elev'].to_f - b['elev'].to_f).abs > 1
+              # walls at an angle (a bay, a 45) meet mitered at the point: no lap, framed on site
+              next if (a['dir'][0] * b['dir'][0] + a['dir'][1] * b['dir'][1]).abs > SQUARE_COS
               next unless inside?(a, probe)
               xs = [at(b, x, 0), at(b, x, b['depth'])].map { |pt| local(a, pt)[0] }
               a0, a1 = xs.minmax

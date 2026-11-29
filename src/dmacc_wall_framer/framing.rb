@@ -33,7 +33,9 @@ module DMACC
 
       # poly (optional): the member's outline in the wall plane, [[x, z], ...] in wall coordinates,
       # pushed dy through the wall from y. Rake walls use it for sloped tops and plumb-cut plates.
-      Member = Struct.new(:type, :nominal, :length, :x, :y, :z, :dx, :dy, :dz, :poly)
+      # plan (optional): the outline in plan, [[x, y], ...] in wall coordinates, z to z + dz -
+      # a plate mitered where walls meet at an angle.
+      Member = Struct.new(:type, :nominal, :length, :x, :y, :z, :dx, :dy, :dz, :poly, :plan)
 
       # A slot is one framing member the student has to identify.
       #   id       stable key, e.g. "V:15.25:1.5", "HDR:W1"
@@ -317,6 +319,36 @@ module DMACC
         o['width'].to_f > 72.0 ? 2 : 1
       end
 
+      # ---------------- angled corners ----------------
+
+      # { 'cut' => in, 'face' => 'in'|'out' } at an end where walls meet at an angle, or nil.
+      # The plate runs to its long point; the short face is cut back by 'cut'.
+      def miter(w, end_name)
+        (w['miter'] || {})[end_name]
+      end
+
+      def angled?(w)
+        !(w['miter'] || {}).empty?
+      end
+
+      # How far in the first full stud sits from each end (0 at a square end).
+      def end_cut(w, end_name)
+        (m = miter(w, end_name)) ? m['cut'].to_f : 0.0
+      end
+
+      # A plate span [a, b] (wall x) as its plan outline, mitered at an angled end; nil = square.
+      def miter_plan(w, a, b, width)
+        len = w['length'].to_f
+        ms = a <= 0.1 ? miter(w, 'start') : nil # within a 1/16 rounding of the end
+        me = b >= len - 0.1 ? miter(w, 'end') : nil
+        return nil unless ms || me
+        in0 = ms && ms['face'] == 'in' ? ms['cut'].to_f : 0.0
+        out0 = ms && ms['face'] == 'out' ? ms['cut'].to_f : 0.0
+        in1 = me && me['face'] == 'in' ? me['cut'].to_f : 0.0
+        out1 = me && me['face'] == 'out' ? me['cut'].to_f : 0.0
+        [[a + out0, 0.0], [b - out1, 0.0], [b - in1, width], [a + in0, width]]
+      end
+
       def depth(w)
         ACTUAL[w['stud']]
       end
@@ -346,8 +378,8 @@ module DMACC
           right = o['x'].to_f + o['width'].to_f + (jc + 1) * T
           errs << "#{name}: needs a mark from the plans (e.g. W1, D2)." if o['mark'].to_s.strip.empty?
           errs << "#{name}: width must be more than 0." if o['width'].to_f <= 0
-          errs << "#{name}: too close to the wall start - no room for king + jack." if left < T
-          errs << "#{name}: too close to the wall end - no room for king + jack." if right > len - T
+          errs << "#{name}: too close to the wall start - no room for king + jack." if left < T + end_cut(w, 'start')
+          errs << "#{name}: too close to the wall end - no room for king + jack." if right > len - T - end_cut(w, 'end')
           # an L-corner post sits behind the end stud where another wall butts in
           need = w['corner_need'] || {}
           post = ACTUAL[w['stud']].to_f
@@ -523,10 +555,13 @@ module DMACC
 
         # End studs + commons (+ corner posts, tee backing): after every opening unit
         cdeps = plates + unit_ids
-        vslot.call(0.0, T, :bottom, 'Common Stud', full.call(0.0), 'Wall start (end stud)', nil, cdeps, 'commons')
-        vslot.call(len - T, T, :bottom, 'Common Stud', full.call(len - T), 'Wall end (end stud)', nil, cdeps, 'commons')
+        # at an angled corner the end stud is a full stud, square to the wall, as close to the point as it fits
+        xs0 = end_cut(w, 'start')
+        xs1 = len - T - end_cut(w, 'end')
+        vslot.call(xs0, T, :bottom, 'Common Stud', full.call(xs0), "Wall start (#{xs0.positive? ? 'full stud at the angle' : 'end stud'})", nil, cdeps, 'commons')
+        vslot.call(xs1, T, :bottom, 'Common Stud', full.call(xs1), "Wall end (#{xs1 < len - T ? 'full stud at the angle' : 'end stud'})", nil, cdeps, 'commons')
         layout.each do |x|
-          next if x < T || x + T > len - T
+          next if x < xs0 + T || x + T > xs1
           next if blocked.any? { |a, b| x + T > a && x < b }
           vslot.call(x, T, :bottom, 'Common Stud', full.call(x), "Common stud, #{where.call(x)}", nil, cdeps, 'commons', true)
         end
@@ -615,7 +650,7 @@ module DMACC
         len = w['length'].to_f
         zones = opening_zones(w)
         layout_marks(w.merge('spacing' => oc.to_f)).select do |x|
-          x >= T && x + T <= len - T && zones.none? { |a, b, _| x + T > a && x < b }
+          x >= T + end_cut(w, 'start') && x + T <= len - T - end_cut(w, 'end') && zones.none? { |a, b, _| x + T > a && x < b }
         end.map { |x| r(x) } # stored like student marks: the stud's left edge
       end
 
@@ -674,7 +709,7 @@ module DMACC
             [Member.new(role, size, len, cx - len / 2.0, 0.0, slot.z, len, width, T)]
           elsif slot.id == 'TP:2' && entry['segs']
             # double top plate placed as a building step: lapped / broken at joints
-            entry['segs'].map { |a, b| Member.new(role, size, b - a, a, 0.0, slot.z, b - a, width, T) }
+            entry['segs'].map { |a, b| Member.new(role, size, b - a, a, 0.0, slot.z, b - a, width, T, nil, miter_plan(w, a, b, width)) }
           elsif plate?(slot)
             # plates: one member per piece (spliced plates show the joint); bottom plate cut out at doors
             cuts = slot.id == 'BP' ? door_cuts(w) : []
@@ -683,7 +718,7 @@ module DMACC
               cuts.each do |ca, cb|
                 segs = segs.flat_map { |a, b| cb <= a || ca >= b ? [[a, b]] : [[a, ca], [cb, b]].select { |x, y| y - x > 0.01 } }
               end
-              segs.map { |a, b| Member.new(role, size, b0 - a0, a, 0.0, slot.z, b - a, width, T) }
+              segs.map { |a, b| Member.new(role, size, b0 - a0, a, 0.0, slot.z, b - a, width, T, nil, miter_plan(w, a, b, width)) }
             end
           else
             [Member.new(role, size, len, slot.x, 0.0, slot.z, len, width, T)]
