@@ -26,8 +26,8 @@
 <body>
 <header><h1>Roof - take it off the plans, then sheathe it</h1></header>
 <main>
-  <p class="note">The roof sits on the top floor's exterior walls. Take the roof off the elevations and wall sections:
-    the roof type, the pitch, the heel height of the trusses, and the overhangs. The model lays the trusses out from the gable end at the spacing you pick.</p>
+  <p class="note">The roof is stick framed and sits on the top floor's exterior walls. Take the roof off the elevations and wall sections:
+    the roof type, the pitch, the HAP and the overhangs. Then work out the rafters - the model frames the roof at your numbers.</p>
   <div id="errors"></div>
   <h2>The roof</h2>
   <div class="set">
@@ -40,29 +40,36 @@
     <label for="pitch">Pitch (rise in 12)</label>
     <input id="pitch" placeholder="5">
     <span class="facts">From the elevations - like the 5/12 symbol.</span>
-    <label for="heel">Heel height (top of the plates to the bottom of the sheathing)</label>
+    <label for="heel">HAP - height above plate</label>
     <input id="heel" placeholder="4 1/2">
-    <span class="facts">From the wall section or the truss drawings.</span>
+    <span class="facts">From the wall section: top of the plates to the top of the rafter, plumb over the outside of the wall.</span>
     <label for="eave">Eave overhang (out from the wall framing)</label>
     <input id="eave" placeholder="16">
     <span class="facts"></span>
     <label for="rake">Rake overhang (past the gable end)</label>
     <input id="rake" placeholder="12">
     <span class="facts"></span>
-    <label for="truss_oc">Truss spacing</label>
+    <label for="truss_oc">Rafter spacing</label>
     <select id="truss_oc"><option value="24">24" O.C.</option><option value="16">16" O.C.</option></select>
     <span class="facts"></span>
   </div>
   <p><button class="btn primary" id="save-roof">Set the roof</button> <span class="facts" id="roof-facts"></span></p>
 
+  <div id="rafter-box" style="display:none">
+  <h2>Rafters</h2>
+  <p class="note">Work these out like the rafter lab: unit length x run. The ridge, commons, barge rafters, lookouts, gable studs and rafter ties go in at your numbers - anything off shows red.</p>
+  <div class="set" id="rafter-rows"></div>
+  <p><button class="btn primary" id="save-rafters">Frame the roof</button></p>
+  <div id="rafter-check"></div>
+  </div>
   <h2>Roof sheathing</h2>
   <p class="note">4x8 sheets run along the eave, starting at the bottom edge. Full 4' rows go up the slope; the last row at the
-    ridge gets ripped. Joints between sheets land on the center of a truss and stagger 4' from row to row.
+    ridge gets ripped. Joints between sheets land on the center of a rafter and stagger 4' from row to row.
     Start each row at the left rake edge (looking at the slope).</p>
   <div class="set">
     <label for="first">First sheet in the eave row (length from the rake edge)</label>
     <input id="first" placeholder="length">
-    <span class="facts">Cut it so its end lands on the center of a truss.</span>
+    <span class="facts">Cut it so its end lands on the center of a rafter.</span>
     <label for="ridge_rip">Ridge row (rip width)</label>
     <input id="ridge_rip" placeholder="width">
     <span class="facts">The length of the slope from the eave edge to the ridge, minus the full 4' rows.</span>
@@ -96,9 +103,31 @@ function load(state) {
   var box = $('check'); box.innerHTML = '';
   if (state.check) {
     if (state.check.length) box.appendChild(el('div', { 'class': 'err' }, state.check.map(function (c) { return el('div', { text: c }); })));
-    else box.appendChild(el('div', { 'class': 'ok', text: 'Roof sheathing passes: every joint on a truss, the ridge row fits.' }));
+    else box.appendChild(el('div', { 'class': 'ok', text: 'Roof sheathing passes: every joint on a rafter, the ridge row fits.' }));
   }
+  renderRafters(state);
   $('status').textContent = state.status || '';
+}
+function renderRafters(state) {
+  $('rafter-box').style.display = state.set ? '' : 'none';
+  var rows = $('rafter-rows'); rows.innerHTML = '';
+  (state.rafters || []).forEach(function (r) {
+    var inp;
+    if (r.kind === 'size') {
+      inp = el('select', { id: 'rf-' + r.key }, [el('option', { value: '', text: 'pick...' })].concat(r.opts.map(function (o) { return el('option', { value: o, text: o }); })));
+      inp.value = r.value || '';
+    } else {
+      inp = el('input', { id: 'rf-' + r.key, placeholder: 'length' });
+      inp.value = r.value || '';
+    }
+    if (r.msg) inp.setAttribute('aria-invalid', 'true');
+    rows.appendChild(el('label', { 'for': 'rf-' + r.key, text: r.label }));
+    rows.appendChild(inp);
+    rows.appendChild(el('span', { 'class': 'facts', text: r.msg ? '' : (r.ok ? '\u2713 ' : '') + r.help }));
+    if (r.msg) { rows.appendChild(el('span', {})); rows.appendChild(el('div', { 'class': 'err', style: 'grid-column: span 2', text: r.msg })); }
+  });
+  var box = $('rafter-check'); box.innerHTML = '';
+  if (state.rafters_ready && !(state.rafter_issues || []).length) box.appendChild(el('div', { 'class': 'ok', text: 'Rafters check out - the roof is framed.' }));
 }
 function showErrors(errs) {
   $('errors').innerHTML = '';
@@ -108,6 +137,11 @@ function setStatus(t) { $('status').textContent = t || ''; }
 $('save-roof').onclick = function () {
   call('save_roof', { type: $('type').value, ridge: $('ridge').value, pitch: $('pitch').value, heel: $('heel').value,
                       eave: $('eave').value, rake: $('rake').value, truss_oc: $('truss_oc').value });
+};
+$('save-rafters').onclick = function () {
+  var p = {};
+  (S.rafters || []).forEach(function (r) { p[r.key] = $('rf-' + r.key).value; });
+  call('save_rafters', p);
 };
 $('save-sheath').onclick = function () { call('save_roof_sheath', { first: $('first').value, ridge_rip: $('ridge_rip').value }); };
 $('close').onclick = function () { sketchup.close(''); };

@@ -428,12 +428,16 @@ if KEY == 'H'
     Inspector.inspect_wall(q, q['entries'], student_layout: true)['issues'].select { |i| i.slot_id.start_with?('SHEATH') }.map { |i| "#{q['id']}: #{i.message}" }
   end
   bad.empty? ? puts("   sheathing: #{ext.size} exterior walls, every seam on a stud") : bad.first(4).each { |b| finding("sheathing: #{b}") }
-  Project.update { |d| d['roof'] = { 'type' => 'gable', 'ridge' => 'long', 'pitch' => 5.0, 'heel' => 12.75, 'eave' => 15.0, 'rake' => 12.0, 'truss_oc' => 24.0 } }
+  # stick framed: 2x10 rafters at a 7" HAP (the plans' 12-3/4" truss heel won't birdsmouth)
+  Project.update { |d| d['roof'] = { 'type' => 'gable', 'ridge' => 'long', 'pitch' => 5.0, 'heel' => 7.0, 'eave' => 15.0, 'rake' => 12.0, 'truss_oc' => 24.0 } }
+  ra = Roof.rafter_answer
+  Project.update { |d| d['roof'] = d['roof'].merge('rafters' => { 'size' => '2x10', 'ridge' => '2x12' }.merge(ra.slice('run', 'line', 'tail', 'ridge_h').transform_values { |v| Framing.parse_len(Framing.fmt_len(v)) })) }
+  Roof.rafter_issues.each { |_k, t| finding("rafters: #{t}") }
   Project.update { |d| d['roof'] = d['roof'].merge(Roof.answer) }
   Roof.redraw
   rc = Roof.check
   pl = Roof.planes.first
-  rc.empty? ? puts("   roof: #{Roof.planes.size} slopes over Level 2, #{pl['trusses'].size} trusses, #{Roof.planes.sum { |x| Roof.sheets(x).size }} sheets, passes") : rc.each { |c| finding("roof: #{c}") }
+  rc.empty? ? puts("   roof: #{Roof.planes.size} slopes over Level 2, #{pl['trusses'].size} rafters a side, #{Roof.members.size} roof framing members, #{Roof.planes.sum { |x| Roof.sheets(x).size }} sheets, passes") : rc.each { |c| finding("roof: #{c}") }
 end
 
 # Auto-frame the same plans from scratch (double plates off, every wall stripped):

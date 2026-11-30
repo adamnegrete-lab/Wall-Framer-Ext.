@@ -99,6 +99,7 @@ module DMACC
         end
         { 'walls' => walls.map { |w| Builder.snapshot_wall(w) }, 'framing' => framing, 'wall_types' => d['wall_types'], 'roof' => d['roof'],
           'roof_check' => (Roof.sheath_ready? ? Roof.check : nil),
+          'roof_rafters' => (Roof.ready? ? Roof.rafter_rows.to_h { |r| [r['key'], r['ok']] } : nil),
           'takeoff' => d['takeoff_score'] ? { 'score' => d['takeoff_score'] } : nil,
           'log' => d['log'], 'takeoff_log' => d['takeoff_log'] }
       end

@@ -1,5 +1,5 @@
 {
-  "version": "0.26.0",
-  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.26.0.rbz",
-  "notes": "Angled walls: walls meeting at any angle (bays, 45s) miter to the point; full stud as close to the corner as it fits; pocket framed on site; no lap check there; sheathing to the outside point. Place Walls snaps 22-1/2 and 45 off the last wall and takes typed angles (<45, 8' <45)."
+  "version": "0.27.0",
+  "rbz": "https://raw.githubusercontent.com/adamnegrete-lab/Wall-Framer-Ext./main/releases/WallFramer_v0.27.0.rbz",
+  "notes": "Stick-framed roof: rafter worksheet (rafter + ridge size, adjusted run, line length, tail, ridge height) and real framing at the student's numbers - ridge board, commons with birdsmouths, barge rafters, lookouts, gable studs, rafter ties. Truss lines removed."
 }

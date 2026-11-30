@@ -162,6 +162,17 @@ module DMACC
           %w[heel eave rake].each do |k|
             chk.call(k.capitalize, sr[k] && (sr[k].to_f - kr[k].to_f).abs <= SIZE_TOL, "#{sr[k] ? Framing.fmt_len(sr[k].to_f) : 'not set'} (key #{Framing.fmt_len(kr[k].to_f)})")
           end
+          rr = student['roof_rafters'] || {}
+          labels = Roof::ROW_LABELS.merge(sr['type'] == 'shed' ? Roof::SHED_LABELS : {})
+          keys = sr['type'] == 'shed' ? %w[size run line tail ridge_h] : %w[size ridge run line tail ridge_h]
+          keys.each do |k|
+            rf_max += 1
+            chk.call("Rafters - #{labels[k][0]}", rr[k], rr.key?(k) ? 'off - see the roof worksheet' : 'not filled in')
+          end
+          if (ks = (kr['rafters'] || {})['size'])
+            rf_max += 1
+            chk.call('Rafter size', (sr['rafters'] || {})['size'] == ks, "#{(sr['rafters'] || {})['size'] || 'not set'} (key #{ks})")
+          end
           chk.call('Roof sheathing', student['roof_check'] && student['roof_check'].empty?,
                    student['roof_check'] ? student['roof_check'].join(' ') : 'not sheathed')
         end

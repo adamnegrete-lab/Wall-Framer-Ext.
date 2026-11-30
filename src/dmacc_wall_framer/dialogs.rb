@@ -825,6 +825,7 @@ module DMACC
           d.add_action_callback('close') { |_c, _a| d.close }
           d.add_action_callback('save_roof') { |_c, a| save_roof(JSON.parse(a)) }
           d.add_action_callback('save_roof_sheath') { |_c, a| save_roof_sheath(JSON.parse(a)) }
+          d.add_action_callback('save_rafters') { |_c, a| save_rafters(JSON.parse(a)) }
           d.show
         end
 
@@ -836,7 +837,8 @@ module DMACC
           if (pls = Roof.planes).any?
             pl = pls.first
             facts = "#{pls.size == 2 ? 'Two slopes' : 'One slope'}, #{Framing.fmt_len(pl['len'])} from the eave edge to the #{r['type'] == 'shed' ? 'high edge' : 'ridge'} " \
-                    "along the slope, #{pl['trusses'].size} trusses."
+                    "along the slope, #{pl['trusses'].size} rafters #{pls.size == 2 ? 'a side' : ''} on layout from the gable end. " \
+                    "Unit length at #{Roof.fmt_pitch(r)}: #{format('%.2f', Math.sqrt(144 + r['pitch'].to_f**2))}\" per foot of run."
           end
           state = { 'roof' => r.merge(%w[pitch heel eave rake first ridge_rip].to_h do |k|
             v = r[k]
@@ -844,7 +846,11 @@ module DMACC
           end),
                     'footprint' => fp && "House: #{Framing.fmt_len(fp[2] - fp[0])} x #{Framing.fmt_len(fp[3] - fp[1])} (framing)",
                     'facts' => facts, 'errors' => errors, 'status' => status,
-                    'check' => Roof.sheath_ready? ? Roof.check : nil }
+                    'check' => Roof.sheath_ready? ? Roof.check : nil,
+                    'gable' => Roof.gable?(r), 'set' => Roof.ready?(r),
+                    'rafters' => Roof.ready?(r) ? Roof.rafter_rows(r) : [],
+                    'rafters_ready' => Roof.rafters_ready?(r),
+                    'rafter_issues' => Roof.rafter_issues(r).map(&:last) }
           js(@roof, 'load', state)
         end
 
@@ -866,11 +872,39 @@ module DMACC
             end
             Roof.redraw
           end
-          send_roof(status: 'Roof set. Now the sheathing.')
+          send_roof(status: Roof.rafters_ready? ? 'Roof set - the rafters re-framed to it.' : 'Roof set. Now the rafter worksheet.')
+        end
+
+        # The rafter worksheet: sizes and the numbers a framer works out with a calculator.
+        def save_rafters(data)
+          return send_roof(errors: ['Set the roof first.']) unless Roof.ready?
+          errs = []
+          rf = {}
+          Roof.rafter_keys.each do |k|
+            v = data[k].to_s.strip
+            next if v.empty?
+            if %w[size ridge].include?(k)
+              Roof::RAFTER_SIZES.include?(v) ? rf[k] = v : errs << "#{k == 'size' ? 'Rafter size' : 'Ridge board'}: pick a size."
+            else
+              n = Framing.parse_len(v)
+              n&.positive? ? rf[k] = n : errs << "#{Roof::ROW_LABELS[k][0]}: couldn't read \"#{v}\"."
+            end
+          end
+          return send_roof(errors: errs) unless errs.empty?
+          operation('Rafters') do
+            Project.update { |d| d['roof'] = d['roof'].merge('rafters' => rf) }
+            Roof.redraw
+          end
+          msg = if !Roof.rafters_ready? then 'Saved. Fill in every row to frame the roof.'
+                elsif Roof.rafter_issues.empty? then 'Roof framed. Now the sheathing.'
+                else 'Framed at your numbers - see what to fix in red.'
+                end
+          send_roof(status: msg)
         end
 
         def save_roof_sheath(data)
           return send_roof(errors: ['Set the roof first.']) unless Roof.ready?
+          return send_roof(errors: ['Fill in the rafter worksheet first - the sheathing goes on the rafters.']) unless Roof.rafters_ready?
           errs = []
           first = Framing.parse_len(data['first'].to_s)
           rip = Framing.parse_len(data['ridge_rip'].to_s)
